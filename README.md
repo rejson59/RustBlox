@@ -235,6 +235,26 @@ RustBlox is fast where it is *ours*, and it says so where it is not:
   in the browser you have. It is parked in [`docs/ROADMAP.md`](docs/ROADMAP.md) as an experiment,
   never as the default build.
 
+## The window
+
+The terminal client is the application, but a place also opens in a **real window** — the same
+software renderer, drawn into pixels instead of `▀` cells:
+
+```console
+cargo run -p rustblox-window --features window -- examples/showcase.rbxlx
+cargo run -p rustblox-window --features window -- examples/showcase.rbxlx --size 1600x900
+```
+
+Hold the left mouse button to look around, the wheel to zoom, `W A S D` to walk, `Q`/`E` down and
+up, `R` to reframe, `T`/`L` for the texture and the shading, `Esc` to close. The window's title
+reports the parts, the triangles and the distance.
+
+The window is **opt-in and dependency-carrying on purpose**: `--features window` pulls in one small
+windowing crate, while `cargo build --workspace` still builds a client that needs nothing but std.
+It is also not a clone of the Roblox client's window — same place files and the same shapes drawn
+by our own rasteriser, but no meshes, terrain, physics, avatar or game session. Pixel-identical to
+a closed-source renderer is not something this project can honestly promise.
+
 ### The first run, and the keys that matter
 
 The first start shows one card — what this window is and the keys that drive it — then never again.

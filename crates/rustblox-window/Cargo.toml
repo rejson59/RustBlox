@@ -1,0 +1,26 @@
+[package]
+name = "rustblox-window"
+description = "An OS window for RustBlox: the same software renderer, in pixels, with WASD and mouse look"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+
+[features]
+# The window is opt-in on purpose: the rest of the workspace has no dependencies at all, and a
+# plain `cargo build --workspace` still produces a client that needs nothing but std.
+default = []
+window = ["dep:minifb"]
+
+[dependencies]
+rustblox-core.workspace = true
+rustblox-rbx.workspace = true
+rustblox-render.workspace = true
+minifb = { version = "0.27", optional = true }
+
+[[bin]]
+name = "rustblox-window"
+path = "src/main.rs"
+required-features = ["window"]

@@ -196,6 +196,86 @@ jobs:
           echo "client frames: $(wc -l < "$RUNNER_TEMP/home.txt") / $(wc -l < "$RUNNER_TEMP/place.txt") lines"
 
 
+  window:
+    name: window (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      # The window is the one optional, dependency-carrying part of the workspace, so it gets its
+      # own job: the default build must keep working with nothing but std.
+      - name: Build with the window feature
+        id: build
+        continue-on-error: true
+        run: |
+          set -o pipefail
+          cargo build -p rustblox-window --features window --release --color=never 2>&1 | tee "$RUNNER_TEMP/window.log"
+
+      - name: Report the window build log
+        if: steps.build.outcome == 'failure'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          OS_NAME: ${{ matrix.os }}
+        run: |
+          set +o pipefail
+          {
+            echo "### Window build failed on $OS_NAME"
+            echo
+            echo '```'
+            if grep -qE '^(error|warning)' "$RUNNER_TEMP/window.log"; then
+              grep -E '^(error|warning)' -A 8 "$RUNNER_TEMP/window.log" | head -n 600
+            else
+              tail -n 200 "$RUNNER_TEMP/window.log"
+            fi
+            echo '```'
+          } > "$RUNNER_TEMP/window-comment.md"
+          gh api -X POST "repos/${{ github.repository }}/commits/${{ github.sha }}/comments" \
+            -F body=@"$RUNNER_TEMP/window-comment.md" > /dev/null || echo "could not post the comment"
+
+      - name: Fail the job if the window did not build
+        if: steps.build.outcome == 'failure'
+        run: exit 1
+
+      # A real window, on a virtual display: five frames, then it must close by itself.
+      - name: Smoke test the window (Xvfb)
+        id: smoke
+        if: matrix.os == 'ubuntu-latest'
+        continue-on-error: true
+        run: |
+          set -o pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq xvfb libxkbcommon-x11-0 libx11-6 libwayland-client0 libwayland-client0 libxcb1
+          xvfb-run -a ./target/release/rustblox-window examples/showcase.rbxlx --frames 5 --size 320x200 2>&1 | tee "$RUNNER_TEMP/window-smoke.log"
+
+      - name: Report the window smoke test
+        if: steps.smoke.outcome == 'failure'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          OS_NAME: ${{ matrix.os }}
+        run: |
+          set +o pipefail
+          {
+            echo "### Window smoke test failed on $OS_NAME"
+            echo
+            echo '```'
+            tail -n 120 "$RUNNER_TEMP/window-smoke.log" || true
+            echo '```'
+          } > "$RUNNER_TEMP/window-smoke-comment.md"
+          gh api -X POST "repos/${{ github.repository }}/commits/${{ github.sha }}/comments" \
+            -F body=@"$RUNNER_TEMP/window-smoke-comment.md" > /dev/null || echo "could not post the comment"
+
+      - name: Fail the job if the window could not draw
+        if: steps.smoke.outcome == 'failure'
+        run: exit 1
+
+
   reference:
     name: reference implementation agrees
     runs-on: ubuntu-latest

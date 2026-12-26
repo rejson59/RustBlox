@@ -8,6 +8,7 @@ members = [
     "crates/rustblox-api",
     "crates/rustblox-cli",
     "crates/rustblox-client",
+    "crates/rustblox-window",
 ]
 
 [workspace.package]

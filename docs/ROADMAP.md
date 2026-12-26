@@ -80,8 +80,10 @@ page, the way the real one has:
 * Proper lambert + hemisphere ambient, optionally a shadow map, and a `--raytrace`-style
   supersampled still mode for screenshots.
 * Trusses, `SpawnLocation` decals, billboard `SurfaceGui` text.
-* A native window (`wgpu`/`winit`, feature-gated so the default build stays dependency-free)
-  reusing the same renderer, if the project ever accepts dependencies.
+* ~~A native window~~ — done, with one small windowing crate instead of `wgpu`: `cargo run -p
+  rustblox-window --features window -- <place>` opens the same renderer in a real window
+  (`crates/rustblox-window`). What is still missing there is what is missing everywhere else:
+  meshes, terrain, the avatar, and the game session.
 
 ## v0.5 — the rest of the website, in the client
 

@@ -160,6 +160,24 @@ przechwytuje jego ruchu.
 
 ---
 
+## 7a. Wersja w prawdziwym oknie
+
+Terminal to jedna wersja programu. Druga to **zwykłe okno** z tym samym widokiem 3D — czyli
+miejsce, które widzisz, tylko w pikselach, zamiast znaków `▀`.
+
+```console
+cargo run -p rustblox-window --features window -- examples/showcase.rbxlx
+```
+
+Sterowanie: przytrzymaj **lewy przycisk myszy** i ruszaj, żeby się rozglądać; **kółko** przybliża;
+**W A S D** chodzi po mapie, **Q**/**E** w dół i w górę, **R** ustawia widok od nowa, **T** włącza
+szachownicę (teksturę), **L** cieniowanie, **Esc** zamyka.
+
+Czego to okno nie zrobi: nie będzie **identyczne** z oknem oficjalnego klienta Robloxa — tamten
+rysuje siatki, teren i postacie swoim własnym, zamkniętym programem. My rysujemy te same pliki
+miejsc i te same kształty, własnym rendererem. To jedyna uczciwa odpowiedź: podobne, ale nie
+skopiowane.
+
 ## 8. Gdzie są ustawienia
 
 `~/.config/rustblox/client.conf` (Windows: `%APPDATA%\RustBlox\client.conf`). To, czy karta
