@@ -1009,10 +1009,10 @@ impl App {
         thread::spawn(move || {
             let done = match job {
                 Job::Account(cookie) => JobDone::Account(data::fetch_account(&cookie)),
-                Job::Games { token, cookie } => JobDone::Games {
-                    token,
-                    result: data::fetch_games_for(Some(token.as_str()), cookie.as_deref()),
-                },
+                Job::Games { token, cookie } => {
+                    let result = data::fetch_games_for(Some(token.as_str()), cookie.as_deref());
+                    JobDone::Games { token, result }
+                }
                 Job::Sorts(cookie) => JobDone::Sorts(data::fetch_sorts(cookie.as_deref())),
                 Job::GameIcon { universe_id, cookie } => JobDone::GameIcon {
                     universe_id,
