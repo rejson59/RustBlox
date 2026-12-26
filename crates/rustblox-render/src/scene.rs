@@ -212,6 +212,7 @@ mod tests {
             .with_property("shape", rustblox_core::Value::Enum("3".into()));
         let ball = Instance::new("Part", "Ball")
             .with_property("CFrame", CFrame::identity())
+            .with_property("size", Vector3::splat(4.0))
             .with_property("shape", rustblox_core::Value::Enum("0".into()));
         let implied = Instance::new("WedgePart", "Implied")
             .with_property("CFrame", CFrame::identity())

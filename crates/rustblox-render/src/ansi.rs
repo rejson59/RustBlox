@@ -126,13 +126,16 @@ mod tests {
 
     #[test]
     fn the_size_helper_agrees_with_the_output() {
+        // 64x32 into 16 columns: each cell covers four pixels, and a character holds two of
+        // them, so the image needs four rows of sixteen characters.
         let image = Image::new(64, 32);
         let text = to_halfblocks(&image, 16);
         let (columns, rows) = halfblock_size(&image, 16);
-        assert_eq!(columns, 16);
-        assert_eq!(rows, 1);
+        assert_eq!((columns, rows), (16, 4));
         assert_eq!(text.lines().count(), rows as usize);
-        assert_eq!(text.lines().next().unwrap().matches(HALF_BLOCK).count(), columns as usize);
+        for line in text.lines() {
+            assert_eq!(line.matches(HALF_BLOCK).count(), columns as usize);
+        }
     }
 
     #[test]

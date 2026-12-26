@@ -250,8 +250,9 @@ fn rasterize_triangle(
             let offset = index * 4;
             match texture {
                 Some(texture) => {
-                    let u = w0 * uv[0][0] + w1 * uv[1][0] + w2 * uv[2][0];
-                    let v = w0 * uv[0][1] + w1 * uv[1][1] + w2 * uv[2][1];
+                    // Faces carry uv in tiles; one tile is one whole copy of the image.
+                    let u = (w0 * uv[0][0] + w1 * uv[1][0] + w2 * uv[2][0]) * texture.width as f32;
+                    let v = (w0 * uv[0][1] + w1 * uv[1][1] + w2 * uv[2][1]) * texture.height as f32;
                     let (tr, tg, tb) = texture.sample(u, v).clamp().to_rgb_u8();
                     image.pixels[offset] = mul_channel(r, tr);
                     image.pixels[offset + 1] = mul_channel(g, tg);

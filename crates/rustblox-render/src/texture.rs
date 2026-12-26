@@ -83,7 +83,7 @@ impl Texture {
         )
     }
 
-    /// Samples the texture at `(u, v)`, in tiles, with wrapping and bilinear filtering.
+    /// Samples the texture at `(u, v)`, in texels, with wrapping and bilinear filtering.
     pub fn sample(&self, u: f32, v: f32) -> Color3 {
         if !u.is_finite() || !v.is_finite() {
             return Color3::from_rgb(0, 0, 0);
