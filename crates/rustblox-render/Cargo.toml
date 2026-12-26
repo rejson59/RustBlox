@@ -11,3 +11,7 @@ repository.workspace = true
 [dependencies]
 rustblox-core.workspace = true
 rustblox-codec.workspace = true
+
+[dev-dependencies]
+# The scene tests read the bundled example places through the place parser.
+rustblox-rbx.workspace = true

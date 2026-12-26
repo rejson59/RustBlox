@@ -91,7 +91,7 @@ pub fn parse_detailed(bytes: &[u8]) -> Result<Place> {
             b"END\0" => break,
             other => warnings.push(format!(
                 "unknown chunk {:?} skipped",
-                String::from_utf8_lossy(*other)
+                String::from_utf8_lossy(&other[..])
             )),
         }
     }
