@@ -159,6 +159,7 @@ pub fn box_faces(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use rustblox_core::CFrame;
 
     fn part(name: &str, position: Vector3, size: Vector3, color: Color3) -> Instance {
         Instance::new("Part", name)
