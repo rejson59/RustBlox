@@ -98,6 +98,10 @@ settings (`,`), and the detail pages `Game` (an experience and its public server
 and `Place` (the viewport). Five of them are tabs, which is why the top bar can be drawn from a
 single `TABS` array, and details remember the tab they were opened from so `Esc` goes back there.
 
+The chart order chips are the third: `games.roblox.com/v1/games/sorts` is fetched once, the
+chosen token goes back into `model.sortToken`, and an answer for an order the user already left is
+dropped by the same rule the shop uses.
+
 The shop and the wardrobe are two more public endpoints, not new machinery: `Shop` asks
 `catalog.roblox.com/v1/search/items/details?Category=…` (the category list is `CATALOG_CATEGORIES`,
 the parser accepts both `Asset` and `Bundle` entries and marks limiteds) and `Avatar` asks

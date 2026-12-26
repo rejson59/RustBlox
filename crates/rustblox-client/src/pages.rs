@@ -243,6 +243,7 @@ fn home(app: &App, width: usize) -> Content {
         format!("{} experiences", games.len())
     };
     content.push(widgets::section("Popular right now", &note, width));
+    sort_chips(&mut content, app, width);
     if games.is_empty() {
         for line in charts_unavailable(app, width) {
             content.push(line);
@@ -347,6 +348,7 @@ fn discover(app: &App, width: usize) -> Content {
         format!("{} experiences · sorted by players", games.len())
     };
     content.push(widgets::section("Discover", &note, width));
+    sort_chips(&mut content, app, width);
     content.blank();
     if games.is_empty() {
         for line in charts_unavailable(app, width) {
@@ -751,13 +753,14 @@ fn help(app: &App, width: usize) -> Content {
     content.blank();
     content.push(widgets::section("Keys", "", width));
     content.blank();
-    let bindings: [(&str, &str); 18] = [
+    let bindings: [(&str, &str); 19] = [
         ("↑ ↓ ← →", "move around a page, orbit the camera in a place"),
         ("Enter", "open the selected place, experience or friend; on an experience page it plays"),
         ("mouse", "click a tab, a card or PLAY; the wheel moves the selection"),
         ("Tab", "next tab (Home, Discover, Avatar, Friends, Profile)"),
         ("1 – 5", "go straight to a tab"),
         ("/", "search the places and the charts"),
+        ("[ / ]", "another chart order: popular, top earning, most visited…"),
         ("r", "reload the charts, the shop or a server list"),
         ("s", "reload a server list"),
         ("p", "play: hand the experience (or the selected server) to Roblox"),
@@ -829,6 +832,40 @@ fn first(text: &str, count: usize) -> String {
         return "—".to_string();
     }
     text.chars().take(count).collect()
+}
+
+/// The chart orders as one clickable run of chips, when the API offered any.
+///
+/// They are not part of the focus list: the cursor walks the cards, and switching the order is a
+/// click or `[`/`]`, which keeps `↑`/`↓` meaning the same thing on every page.
+fn sort_chips(content: &mut Content, app: &App, width: usize) {
+    if app.sorts.is_empty() {
+        return;
+    }
+    let mut line = String::from("  ");
+    let mut x = 2_usize;
+    let y = content.lines.len() as u16;
+    for (index, sort) in app.sorts.iter().enumerate() {
+        let label = format!(" {} ", theme::truncate(&sort.name, 20));
+        let label_width = visible_width(&label);
+        if x + label_width > width {
+            break;
+        }
+        if index == app.sort_index {
+            line.push_str(&theme::chip(&label, theme::ACCENT, (18, 18, 20)));
+        } else {
+            line.push_str(&paint(&label, theme::DIM));
+        }
+        content.hotspots.push(Hotspot::content(
+            x as u16,
+            y,
+            (x + label_width).saturating_sub(1) as u16,
+            y,
+            Hit::Sort(index),
+        ));
+        x += label_width;
+    }
+    content.push(theme::fit(&line, width));
 }
 
 /// The avatar shop: the categories across the top, then what the catalog returned.
@@ -987,8 +1024,8 @@ fn flag(value: bool, on: &str, off: &str) -> String {
 /// The footer hints for the current page.
 pub fn hints(app: &App) -> String {
     match app.page {
-        Page::Home => "↑↓←→ move · Enter open · / search · Tab tabs · Esc quit".to_string(),
-        Page::Discover => "↑↓←→ move · Enter open · / search · Tab tabs · q back".to_string(),
+        Page::Home => "↑↓←→ move · Enter open · [ ] chart order · / search · Esc quit".to_string(),
+        Page::Discover => "↑↓←→ move · Enter open · [ ] chart order · / search · q back".to_string(),
         Page::Friends => "↑↓ move · Enter profile · q back".to_string(),
         Page::Avatar | Page::Profile => "b shop · , settings · ? keys · q back".to_string(),
         Page::Game => "Enter/p play · o website · ↑↓ server · s servers · q back".to_string(),
@@ -1006,7 +1043,7 @@ pub fn hints(app: &App) -> String {
 mod tests {
     use super::*;
     use crate::app::App;
-    use crate::data::{Account, FriendRow, GameRow, PlaceEntry};
+    use crate::data::{Account, FriendRow, GameRow, PlaceEntry, SortRow};
 
     fn app() -> App {
         let mut app = App::new(None, 90, 30);
@@ -1230,6 +1267,27 @@ mod tests {
         assert!(content.focus_line.is_some(), "the first row is selected");
         for line in &content.lines {
             assert!(visible_width(line) <= 90, "line too wide: {:?}", line);
+        }
+    }
+
+    #[test]
+    fn the_charts_show_the_order_chips() {
+        let mut app = app();
+        app.sorts = vec![
+            SortRow { token: "top-playing-now".to_string(), name: "Popular".to_string() },
+            SortRow { token: "top-earning".to_string(), name: "Top Earning".to_string() },
+        ];
+        app.sort_index = 1;
+        for page in [Page::Home, Page::Discover] {
+            app.page = page;
+            let content = build(&app);
+            let text = content.lines.join("\n");
+            assert!(text.contains("Top Earning"), "{:?}: {}", page, text);
+            assert!(
+                content.hotspots.iter().any(|spot| spot.hit == Hit::Sort(1)),
+                "{:?}: the chips are clickable",
+                page
+            );
         }
     }
 

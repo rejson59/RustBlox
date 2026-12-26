@@ -85,6 +85,7 @@ Klawisze, które wystarczą (reszta jest pod `?`):
 | `Enter` | otwórz grę / miejsce / znajomego |
 | `p` | zagraj (przekaż do prawdziwego Robloxa) |
 | `/` | szukaj |
+| `[` / `]` | inna kolejność listy gier (popularne, najczęściej odwiedzane, …) |
 | `b` | sklep z avatarami (`h` / `l` zmienia kategorię, `Enter` otwiera przedmiot na stronie) |
 | `,` | ustawienia: obrazki, cieniowanie, tekstura, komenda do otwierania Robloxa |
 | `?` | wszystkie klawisze, `q` = wstecz |

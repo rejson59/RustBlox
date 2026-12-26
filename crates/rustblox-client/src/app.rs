@@ -6,7 +6,8 @@
 //! tests: [`App::handle`] takes a [`Key`] and returns a [`Command`] the event loop has to act on.
 
 use crate::data::{
-    self, Account, CatalogItem, FriendRow, GameRow, PlaceEntry, ServerRow, UserProfile, WornItem,
+    self, Account, CatalogItem, FriendRow, GameRow, PlaceEntry, ServerRow, SortRow, UserProfile,
+    WornItem,
 };
 use crate::launch::{self, Launch};
 use crate::terminal::Key;
@@ -126,6 +127,8 @@ pub enum Hit {
     Setting(usize),
     /// One item on the shop page: select it and open its page on the website.
     Shop(usize),
+    /// One chart order chip: switch the charts to it.
+    Sort(usize),
 }
 
 /// How many switches the Settings page lists.
@@ -211,7 +214,8 @@ pub fn default_distance(bounds: &rustblox_core::Aabb) -> f32 {
 #[derive(Clone, Debug)]
 enum Job {
     Account(String),
-    Games(Option<String>),
+    Games { token: String, cookie: Option<String> },
+    Sorts(Option<String>),
     GameIcon { universe_id: u64, cookie: Option<String> },
     UserIcon { user_id: u64, cookie: Option<String> },
     Servers { universe_id: u64, cookie: Option<String> },
@@ -224,7 +228,8 @@ enum Job {
 /// What the background work produced.
 enum JobDone {
     Account(Result<(Account, Vec<FriendRow>)>),
-    Games(Result<Vec<GameRow>>),
+    Games { token: String, result: Result<Vec<GameRow>> },
+    Sorts(Result<Vec<SortRow>>),
     GameIcon { universe_id: u64, result: Result<Texture> },
     UserIcon { user_id: u64, result: Result<Texture> },
     Servers { universe_id: u64, result: Result<Vec<ServerRow>> },
@@ -246,6 +251,12 @@ pub struct App {
     pub recent: Vec<(u64, String)>,
     /// The charts.
     pub games: Vec<GameRow>,
+    /// The orders the charts can be shown in (`games.roblox.com/v1/games/sorts`).
+    pub sorts: Vec<SortRow>,
+    /// Which of [`App::sorts`] the charts use.
+    pub sort_index: usize,
+    /// Whether the sort list is being fetched.
+    pub sorts_loading: bool,
     /// The account's friends.
     pub friends: Vec<FriendRow>,
     /// The signed-in account.
@@ -373,6 +384,9 @@ impl App {
             places,
             recent: Vec::new(),
             games: Vec::new(),
+            sorts: Vec::new(),
+            sort_index: 0,
+            sorts_loading: false,
             friends: Vec::new(),
             account: None,
             account_error: None,
@@ -617,6 +631,7 @@ impl App {
                 self.catalog_cursor = index;
                 self.open_catalog_item(index);
             }
+            Hit::Sort(index) => self.change_sort_to(index),
         }
     }
 
@@ -668,6 +683,34 @@ impl App {
         self.scroll = 0;
         self.clamp_cursor();
         Command::None
+    }
+
+    /// The chart order that is showing, once the API has offered any.
+    pub fn sort(&self) -> Option<&SortRow> {
+        self.sorts.get(self.sort_index)
+    }
+
+    /// Switches the charts to another order and asks for them again.
+    pub fn change_sort(&mut self, delta: i32) {
+        if self.sorts.is_empty() {
+            return;
+        }
+        let count = self.sorts.len() as i32;
+        let next = (self.sort_index as i32 + delta).rem_euclid(count) as usize;
+        self.change_sort_to(next);
+    }
+
+    /// Switches to the order at `index`, if the API offered that many.
+    pub fn change_sort_to(&mut self, index: usize) {
+        if index >= self.sorts.len() {
+            return;
+        }
+        self.sort_index = index;
+        self.games = Vec::new();
+        self.discover_cursor = 0;
+        self.home_cursor = 0;
+        self.status = format!("charts: {}", self.sorts[index].name);
+        self.start_games_fetch();
     }
 
     /// The shop category that is showing.
@@ -966,7 +1009,11 @@ impl App {
         thread::spawn(move || {
             let done = match job {
                 Job::Account(cookie) => JobDone::Account(data::fetch_account(&cookie)),
-                Job::Games(cookie) => JobDone::Games(data::fetch_popular_games(cookie.as_deref())),
+                Job::Games { token, cookie } => JobDone::Games {
+                    token,
+                    result: data::fetch_games_for(Some(token.as_str()), cookie.as_deref()),
+                },
+                Job::Sorts(cookie) => JobDone::Sorts(data::fetch_sorts(cookie.as_deref())),
                 Job::GameIcon { universe_id, cookie } => JobDone::GameIcon {
                     universe_id,
                     result: data::fetch_game_icon(universe_id, "150x150", cookie.as_deref())
@@ -1019,16 +1066,33 @@ impl App {
         }
     }
 
-    /// Starts the chart fetch.
+    /// The token the charts are currently asked for (empty string = the site's default order).
+    pub fn current_sort_token(&self) -> Option<String> {
+        Some(
+            self.sort()
+                .map(|sort| sort.token.clone())
+                .unwrap_or_default(),
+        )
+    }
+
+    /// Starts the chart fetch, in the order that is selected, and the sort list the first time.
     pub fn start_games_fetch(&mut self) {
+        if self.offline {
+            self.games_loading = false;
+            return;
+        }
+        if self.sorts.is_empty() && !self.sorts_loading {
+            self.sorts_loading = true;
+            self.spawn(Job::Sorts(self.cookie.clone()));
+        }
         if self.games_loading {
             return;
         }
         self.games_loading = true;
         self.games_error = None;
         self.status = "loading the charts…".to_string();
-        let cookie = self.cookie.clone();
-        self.spawn(Job::Games(cookie));
+        let token = self.current_sort_token().unwrap_or_default();
+        self.spawn(Job::Games { token, cookie: self.cookie.clone() });
     }
 
     /// Starts the server fetch for the experience page.
@@ -1132,7 +1196,32 @@ impl App {
                         self.status = "sign-in failed".to_string();
                     }
                 },
-                JobDone::Games(result) => {
+                JobDone::Sorts(result) => {
+                    self.sorts_loading = false;
+                    match result {
+                        Ok(sorts) if !sorts.is_empty() => {
+                            // Keep the order that was already showing, if the API still offers it.
+                            let current = self.sort().map(|sort| sort.token.clone());
+                            self.sorts = sorts;
+                            self.sort_index = current
+                                .and_then(|token| {
+                                    self.sorts.iter().position(|sort| sort.token == token)
+                                })
+                                .unwrap_or(0);
+                            self.dirty = true;
+                        }
+                        Ok(_) => {}
+                        Err(error) => {
+                            // The chips are a nicety; without them the charts still show.
+                            self.status = format!("chart orders unavailable: {}", short_error(&error.to_string()));
+                        }
+                    }
+                }
+                JobDone::Games { token, result } => {
+                    // A late answer for an order the user already left is dropped.
+                    if Some(token.as_str()) != self.current_sort_token().as_deref() {
+                        continue;
+                    }
                     self.games_loading = false;
                     match result {
                         Ok(games) => {
@@ -1351,6 +1440,8 @@ impl App {
 
         match self.page {
             Page::Home | Page::Discover => match key {
+                Key::Char('[') => self.change_sort(-1),
+                Key::Char(']') => self.change_sort(1),
                 Key::Up | Key::Char('k') => self.move_cursor_rows(-1),
                 Key::Down | Key::Char('j') => self.move_cursor_rows(1),
                 Key::Left | Key::Char('h') => self.move_cursor(-1),
@@ -2028,6 +2119,25 @@ mod tests {
         app.thumbnails = false;
         app.request_visible_thumbs();
         assert_eq!(app.thumbs.pending(), wanted, "nothing new is asked for");
+    }
+
+    #[test]
+    fn the_brackets_cycle_the_chart_order() {
+        use crate::data::SortRow;
+        let mut app = app();
+        app.offline = true;
+        app.sorts = vec![
+            SortRow { token: "top-playing-now".to_string(), name: "Popular".to_string() },
+            SortRow { token: "top-earning".to_string(), name: "Top Earning".to_string() },
+        ];
+        app.games = vec![crate::data::GameRow { universe_id: 1, name: "Old".into(), ..crate::data::GameRow::default() }];
+        app.handle(Key::Char(']'));
+        assert_eq!(app.sort().unwrap().name, "Top Earning");
+        assert!(app.games.is_empty(), "the old chart is not shown under the new order");
+        app.handle(Key::Char(']'));
+        assert_eq!(app.sort().unwrap().name, "Popular", "and it wraps around");
+        app.handle(Key::Char('['));
+        assert_eq!(app.sort().unwrap().name, "Top Earning");
     }
 
     #[test]

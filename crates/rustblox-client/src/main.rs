@@ -327,7 +327,8 @@ fn wait_for_jobs(app: &mut App) {
     let deadline = std::time::Instant::now() + FETCH_TIMEOUT;
     loop {
         app.poll();
-        let settled = !app.games_loading
+        let settled = !app.sorts_loading
+            && !app.games_loading
             && !app.catalog_loading
             && !app.worn_loading
             && (app.account.is_some() || app.account_error.is_some())

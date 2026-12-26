@@ -358,14 +358,70 @@ pub fn fetch_user(user_id: u64, cookie: Option<&str>) -> Result<UserProfile> {
     })
 }
 
-/// Popular experiences, as the website's front page lists them.
+/// One way the charts can be ordered (`games.roblox.com/v1/games/sorts`).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SortRow {
+    /// The token to pass back in `model.sortToken`.
+    pub token: String,
+    /// The label the website shows ("Top Earning", "Popular", ...).
+    pub name: String,
+}
+
+/// The sort orders the games API offers, so the client does not have to guess at tokens.
+pub fn fetch_sorts(cookie: Option<&str>) -> Result<Vec<SortRow>> {
+    let json = client(cookie).get_json(format!("{}/v1/games/sorts", GAMES_API))?;
+    Ok(parse_sorts(&json))
+}
+
+/// Reads the `sorts` array; the shape has stayed the same for years.
+pub fn parse_sorts(json: &Json) -> Vec<SortRow> {
+    let items = match json.get("sorts").and_then(Json::as_array) {
+        Some(items) => items,
+        None => return Vec::new(),
+    };
+    let mut rows = Vec::new();
+    for item in items {
+        let token = item.string_at("token").unwrap_or_default().trim().to_string();
+        if token.is_empty() {
+            continue;
+        }
+        let name = item
+            .string_at("name")
+            .or_else(|| item.string_at("displayName"))
+            .unwrap_or(&token)
+            .to_string();
+        rows.push(SortRow { token, name });
+    }
+    rows
+}
+
+/// The charts, in the order `sort_token` asks for (empty is the site's own default).
 ///
-/// `games.roblox.com/v1/games/list` is the endpoint the site itself uses; when it answers with
-/// nothing useful the client says so instead of pretending.
-pub fn fetch_popular_games(cookie: Option<&str>) -> Result<Vec<GameRow>> {
-    let url = format!("{}/v1/games/list?model.maxRows=24&model.sortToken=", GAMES_API);
+/// `games.roblox.com/v1/games/list` is the endpoint the website's front page uses; when it answers
+/// with nothing useful the client says so instead of pretending.
+pub fn fetch_games_for(sort_token: Option<&str>, cookie: Option<&str>) -> Result<Vec<GameRow>> {
+    let token = sort_token.unwrap_or("");
+    let url = format!(
+        "{}/v1/games/list?model.maxRows=24&model.sortToken={}",
+        GAMES_API,
+        crate::data::url_escape(token)
+    );
     let json = client(cookie).get_json(url)?;
     Ok(parse_game_list(&json))
+}
+
+/// Percent-encodes the few characters a token can contain, without pulling in a URL crate.
+fn url_escape(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for byte in text.bytes() {
+        match byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                out.push(byte as char)
+            }
+            other => out.push_str(&format!("%{:02X}", other)),
+        }
+    }
+    out
 }
 
 /// Reads `/v1/games/list` and `/v1/games`, which are shaped slightly differently.
@@ -735,6 +791,25 @@ mod tests {
     fn an_unrecognised_response_is_an_empty_list() {
         let json = rustblox_api::json::parse(r#"{"errors":[{"message":"nope"}]}"#).unwrap();
         assert!(parse_game_list(&json).is_empty());
+    }
+
+    #[test]
+    fn reads_the_sort_orders_the_api_offers() {
+        let json = rustblox_api::json::parse(
+            r#"{"sorts":[
+                {"token":"top-earning","name":"Top Earning","displayName":"Top Earning","isDefault":false},
+                {"token":"top-playing-now","name":"Popular","isDefault":true},
+                {"token":"","name":"dropped"},
+                {"name":"no token at all"}
+            ]}"#,
+        )
+        .unwrap();
+        let sorts = parse_sorts(&json);
+        assert_eq!(sorts.len(), 2);
+        assert_eq!(sorts[0].token, "top-earning");
+        assert_eq!(sorts[1].name, "Popular");
+        assert_eq!(url_escape("top-earning"), "top-earning");
+        assert_eq!(url_escape("a b"), "a%20b");
     }
 
     #[test]

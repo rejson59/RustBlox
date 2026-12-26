@@ -186,7 +186,7 @@ popular right now, and who of your friends is around.
 | Tab | What it shows | Where the data comes from |
 |---|---|---|
 | **Home** | continue playing, **recently played in Roblox**, the charts, friends | the local place files, the games you launched, `games.roblox.com`, `friends.roblox.com` |
-| **Discover** | the charts as a card grid, filtered with `/` | `games.roblox.com/v1/games/list` |
+| **Discover** | the charts as a card grid, filtered with `/`, with the order chips along the top | `games.roblox.com/v1/games/list`, `…/v1/games/sorts` |
 | **Avatar** | your avatar headshot, name, join date, about text, and **what the account is wearing** | `thumbnails.roblox.com/v1/users/avatar-headshot`, `avatar.roblox.com/v1/users/{id}/avatar` |
 | **Friends** | your friends, with their headshots | `friends.roblox.com/v1/users/{id}/friends` |
 | **Profile** | account facts and the places on this machine | the cookie, the filesystem |
@@ -247,6 +247,7 @@ The keys worth memorising are six:
 | `Enter` | open the selected game, place or friend; on an experience page it is the same as `p` |
 | `p` / `Enter` | play the open experience in the real Roblox client (see the hand-off below) |
 | `o` | open that experience's page on roblox.com in the browser — the rest of the site, unchanged |
+| `[` / `]` | another chart order — the list comes from `games.roblox.com/v1/games/sorts` |
 | `b` | the avatar shop: `h`/`l` change category, `Enter` opens the item on roblox.com |
 | `,` | the settings: thumbnails, shading, texture, the player command, the welcome card |
 | 🖱 | click a tab, a card, a server or ▶ PLAY; the wheel moves the selection |
