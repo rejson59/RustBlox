@@ -115,13 +115,37 @@ jobs:
         run: exit 1
 
       - name: Smoke test the CLI
+        id: cli
         if: matrix.os == 'ubuntu-latest'
+        continue-on-error: true
         run: |
-          ./target/release/rustblox info examples/showcase.rbxlx
-          ./target/release/rustblox render examples/showcase.rbxlx --out /tmp/showcase.png --width 320 --height 180
-          test -s /tmp/showcase.png
-          ./target/release/rustblox render examples/showcase.rbxlx --ansi --columns 60 > /tmp/frame.txt
-          grep -q '▀' /tmp/frame.txt
+          set -o pipefail
+          set -x
+          { ./target/release/rustblox info examples/showcase.rbxlx
+            ./target/release/rustblox render examples/showcase.rbxlx --out /tmp/showcase.png --width 320 --height 180
+            test -s /tmp/showcase.png
+            ./target/release/rustblox render examples/showcase.rbxlx --ansi --columns 60 > /tmp/frame.txt
+            grep -q '▀' /tmp/frame.txt
+          } 2>&1 | tee /tmp/cli.log
+
+      - name: Report the CLI log
+        if: steps.cli.outcome == 'failure'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          {
+            echo "### CLI smoke test failed on ${{ matrix.os }}"
+            echo
+            echo '```'
+            tail -n 120 /tmp/cli.log || true
+            echo '```'
+          } > /tmp/cli-comment.md
+          gh api -X POST "repos/${{ github.repository }}/commits/${{ github.sha }}/comments" \
+            -F body=@/tmp/cli-comment.md > /dev/null || echo "could not post the comment"
+
+      - name: Fail the job if the CLI smoke test failed
+        if: steps.cli.outcome == 'failure'
+        run: exit 1
 
       - name: Smoke test the client
         if: matrix.os == 'ubuntu-latest'
