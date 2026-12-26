@@ -12,6 +12,8 @@ An honest plan, in the order things are worth doing.
 * `rustblox-api`: JSON parser, `curl` transport, Web API + Open Cloud endpoints.
 * `rustblox-cli`: `info`, `tree`, `props`, `render`, `obj`, `convert`, `colors`, `api`.
 * Examples, reference implementation (`tools/rbxref.py`), tests, CI.
+* Green CI on Linux, macOS and Windows: build, tests, release build, `rustblox render` and
+  `rustblox-client --still` smoke tests, and the Python cross-check.
 
 ## v0.2 — a client, and a renderer worth looking at (done)
 
