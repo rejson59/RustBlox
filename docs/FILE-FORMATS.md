@@ -47,7 +47,9 @@ Roblox Studio's "save as XML" format. UTF-8 text, no namespaces, no DTD, no sche
   as a `Value::Raw` string so it shows up in `rustblox props` and is not silently dropped.
 
 The writer emits the same shape, with referents numbered `RBX0`, `RBX1`, ... in depth-first
-order, properties in alphabetical order, and the `Name` property first.
+order, properties in alphabetical order, and the `Name` property first. The binary writer stores
+each instance's name as an ordinary `Name` string property, which is where the binary reader
+expects to find it, so converting XML -> binary -> XML keeps every name.
 
 ## Binary places and models — `.rbxl`, `.rbxm`
 

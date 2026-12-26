@@ -360,7 +360,6 @@ struct FlatInstance {
     referent: i32,
     class_name: String,
     parent: Option<i32>,
-    name: String,
     properties: BTreeMap<String, Value>,
 }
 
@@ -511,12 +510,15 @@ pub fn write(tree: &Instance) -> Result<Vec<u8>> {
 
 fn flatten(instance: &Instance, parent: Option<i32>, out: &mut Vec<FlatInstance>) {
     let referent = out.len() as i32;
+    // The name lives outside `properties` in the tree, but the file stores it as one, so a
+    // round trip XML -> binary -> XML keeps the names the reader will look for.
+    let mut properties = instance.properties.clone();
+    properties.insert("Name".to_string(), Value::String(instance.name.clone()));
     out.push(FlatInstance {
         referent,
         class_name: instance.class_name.clone(),
         parent,
-        name: instance.name.clone(),
-        properties: instance.properties.clone(),
+        properties,
     });
     for child in &instance.children {
         flatten(child, Some(referent), out);

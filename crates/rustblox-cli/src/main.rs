@@ -31,7 +31,7 @@ Usage: rustblox <command> [arguments] [flags]
 
 Place files
   info <file>                    summarise a .rbxlx/.rbxmx/.rbxl/.rbxm file
-  tree <file> [--depth N]        print the instance tree
+  tree <file> [--depth N]        print the instance tree (N levels below the root)
   props <file> <path>            print one instance's properties
   render <file> --out <png>      render the place to an image
   render <file> --ansi           render the place straight into the terminal

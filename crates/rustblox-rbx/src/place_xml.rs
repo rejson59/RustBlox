@@ -209,6 +209,11 @@ fn write_item(output: &mut String, instance: &Instance, level: usize, next_refer
         xml::escape_entities(&instance.name)
     ));
     for (key, value) in &instance.properties {
+        // The name is already printed above; a binary file carries it as a plain property, so
+        // skip a second copy here.
+        if key == "Name" {
+            continue;
+        }
         write_property(output, key, value, level + 2);
     }
     output.push_str(&format!("{}  </Properties>\n", pad));

@@ -53,13 +53,18 @@ fn info_summarises_the_example_place() {
 
 #[test]
 fn tree_respects_the_depth_flag() {
-    let output = run(&["tree", &example_place(), "--depth", "1"]);
+    let output = run(&["tree", &example_place(), "--depth", "2"]);
     assert!(output.status.success());
     let text = stdout(&output);
     assert!(text.contains("Workspace"), "{}", text);
     assert!(text.contains("Baseplate"), "{}", text);
-    // TowerSpinner lives two levels below the root, so --depth 1 must hide it.
+    // TowerSpinner sits three levels below the root, so --depth 2 must hide it.
     assert!(!text.contains("TowerSpinner"), "{}", text);
+
+    // The root itself is depth 0: --depth 0 prints it and nothing else.
+    let shallow = stdout(&run(&["tree", &example_place(), "--depth", "0"]));
+    assert!(shallow.contains("DataModel"), "{}", shallow);
+    assert!(!shallow.contains("Workspace"), "{}", shallow);
 }
 
 #[test]
