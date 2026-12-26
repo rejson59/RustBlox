@@ -175,18 +175,24 @@ pub enum Key {
 
 /// Decodes one SGR mouse report (`ESC [ < button ; x ; y M|m`).
 pub fn decode_mouse(button: u32, x: u16, y: u16, pressed: bool) -> Key {
-    // The low two bits are the button, the next bits are modifiers/motion, and 64/65 are the wheel.
-    let base = button & 0b0011_1111;
-    let kind = match base {
-        64 => MouseKind::WheelUp,
-        65 => MouseKind::WheelDown,
-        value if pressed => match value & 0b11 {
+    // The low two bits pick the button, bit 6 (value 64) marks a wheel turn, and the bits in
+    // between carry modifiers and the motion flag, which the client does not need.
+    let low = button & 0b11;
+    let kind = if button & 0b0100_0000 != 0 {
+        if low == 0 {
+            MouseKind::WheelUp
+        } else {
+            MouseKind::WheelDown
+        }
+    } else if pressed {
+        match low {
             0 => MouseKind::Press(MouseButton::Left),
             1 => MouseKind::Press(MouseButton::Middle),
             2 => MouseKind::Press(MouseButton::Right),
             _ => MouseKind::Other,
-        },
-        _ => MouseKind::Release,
+        }
+    } else {
+        MouseKind::Release
     };
     Key::Mouse(Mouse { x, y, kind })
 }

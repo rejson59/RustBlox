@@ -89,10 +89,10 @@ pub fn current_os() -> &'static str {
 /// `sober` or `vinegar` on Linux, where there is no Roblox registry entry.
 pub fn opener(os: &str, player: Option<&str>) -> Option<(String, Vec<String>)> {
     if let Some(player) = player {
-        if player.trim().is_empty() {
-            return None;
+        let player = player.trim();
+        if !player.is_empty() {
+            return Some((player.to_string(), Vec::new()));
         }
-        return Some((player.trim().to_string(), Vec::new()));
     }
     match os {
         "windows" => Some((

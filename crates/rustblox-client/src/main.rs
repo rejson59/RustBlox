@@ -642,7 +642,9 @@ mod tests {
             no_prewarm: true,
         };
         let app = build(&options, &config::Config::default(), 80, 24);
-        assert_eq!(app.places.len(), 1);
+        // Whatever the shelf found, the file named on the command line comes first and is
+        // already parsed, so the viewport has something to draw straight away.
+        assert_eq!(app.places[0].name, "showcase");
         assert!(app.places[0].scene().is_some(), "the example place should load");
         let page = if options.page.is_empty() { Page::Place } else { Page::Home };
         assert_eq!(page, Page::Place);

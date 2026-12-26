@@ -1667,7 +1667,8 @@ mod tests {
         assert_eq!(app.cursor(), 0);
         app.handle(Key::Enter);
         assert!(!app.welcome);
-        app.handle(Key::Char('j'));
+        // One column at a time: `j` moves a whole card row, which wraps on a four-wide grid.
+        app.handle(Key::Char('l'));
         assert_eq!(app.cursor(), 1);
     }
 
