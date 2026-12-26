@@ -431,7 +431,57 @@ fn avatar(app: &App, width: usize) -> Content {
         }
     }
     content.blank();
+    worn_section(app, &mut content, width);
+    content.blank();
     content
+}
+
+/// What the account is wearing, straight from `avatar.roblox.com`.
+fn worn_section(app: &App, content: &mut Content, width: usize) {
+    let note = match &app.worn {
+        Some(items) if !items.is_empty() => format!("{} items", items.len()),
+        _ => String::new(),
+    };
+    content.push(widgets::section("Wearing", &note, width));
+    match &app.worn {
+        Some(items) if !items.is_empty() => {
+            for item in items {
+                content.push(theme::fit(
+                    &format!(
+                        "    {} {}",
+                        paint(&format!("{:<16}", theme::truncate(&item.kind, 16)), theme::DIM),
+                        paint(&item.name, theme::TEXT)
+                    ),
+                    width,
+                ));
+            }
+        }
+        Some(_) => content.push(theme::fit(
+            &format!(
+                "    {}",
+                paint("nothing listed — this account wears the default avatar", theme::DIM)
+            ),
+            width,
+        )),
+        None if app.worn_loading => {
+            content.push(theme::fit(&format!("    {}", paint("loading…", theme::DIM)), width))
+        }
+        None => {
+            let reason = app
+                .worn_error
+                .as_deref()
+                .map(short_error)
+                .unwrap_or_else(|| "not asked yet".to_string());
+            content.push(theme::fit(&format!("    {}", paint(&reason, theme::DIM)), width));
+        }
+    }
+    content.push(theme::fit(
+        &format!(
+            "    {}",
+            paint("press b for the shop, or o to change this on roblox.com", theme::FAINT)
+        ),
+        width,
+    ));
 }
 
 fn friends(app: &App, width: usize) -> Content {

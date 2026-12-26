@@ -1218,11 +1218,11 @@ impl App {
                     }
                 }
                 JobDone::Games { token, result } => {
+                    self.games_loading = false;
                     // A late answer for an order the user already left is dropped.
                     if Some(token.as_str()) != self.current_sort_token().as_deref() {
                         continue;
                     }
-                    self.games_loading = false;
                     match result {
                         Ok(games) => {
                             self.status = format!("{} experiences on the charts", games.len());
