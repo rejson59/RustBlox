@@ -23,9 +23,10 @@ fn baseplate_scene_geometry() {
 #[test]
 fn showcase_scene_geometry() {
     let scene = scene_of("showcase.rbxlx");
-    assert_eq!(scene.part_count, 17);
+    assert_eq!(scene.part_count, 21);
     assert_eq!(scene.hidden_count, 0);
-    assert_eq!(scene.triangle_count(), 204);
+    assert_eq!(scene.skipped_count, 0);
+    assert_eq!(scene.triangle_count(), 506);
     assert_eq!(scene.bounds.min, rustblox_core::Vector3::new(-55.0, -4.0, -55.0));
     assert_eq!(scene.bounds.max, rustblox_core::Vector3::new(55.0, 29.5, 55.0));
 }
