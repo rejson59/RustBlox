@@ -88,7 +88,11 @@ scroll state in the program (`App::scroll`, reset whenever the page changes). Be
 is measured in *visible* cells — escape sequences are stripped by `theme::visible_width` before
 anything is padded or cut — a frame is exactly `columns × rows`, and a test can assert that.
 
-The pages are `Home` (continue playing, the charts, friends), `Discover` (the same chart as a
+The focus order on `Home` is the order a player expects: the places on this machine, then the games
+they already played in Roblox, then the charts. Only the middle shelf needs no network at all — its
+place ids were written to the config file the first time each game was launched.
+
+The pages are `Home` (continue playing, recently played, the charts, friends), `Discover` (the same chart as a
 grid), `Avatar`, `Friends`, `Profile`, and the detail pages `Game` (an experience and its public
 servers), `User`, `Help` and `Place` (the viewport). Five of them are tabs, which is why the top
 bar can be drawn from a single `TABS` array, and details remember the tab they were opened from so

@@ -20,6 +20,8 @@ pub struct Config {
     pub last_tab: String,
     /// The command that opens `roblox://` links, when `--player` is not given.
     pub player: Option<String>,
+    /// Games launched from the client, newest first, as `(place_id, name)`.
+    pub recent: Vec<(u64, String)>,
 }
 
 impl Default for Config {
@@ -28,6 +30,7 @@ impl Default for Config {
             welcome_seen: false,
             last_tab: "home".to_string(),
             player: None,
+            recent: Vec::new(),
         }
     }
 }
@@ -51,6 +54,7 @@ impl Config {
                 "welcome_seen" => config.welcome_seen = matches!(value, "true" | "yes" | "1"),
                 "last_tab" if !value.is_empty() => config.last_tab = value.to_lowercase(),
                 "player" if !value.is_empty() => config.player = Some(value.to_string()),
+                "recent" => config.recent = parse_recent(value),
                 _ => {}
             }
         }
@@ -65,6 +69,14 @@ impl Config {
         text.push_str(&format!("last_tab = {}\n", self.last_tab));
         if let Some(player) = &self.player {
             text.push_str(&format!("player = {}\n", player));
+        }
+        if !self.recent.is_empty() {
+            let items: Vec<String> = self
+                .recent
+                .iter()
+                .map(|(place_id, name)| format!("{}:{}", place_id, name.replace('|', "/")))
+                .collect();
+            text.push_str(&format!("recent = {}\n", items.join("|")));
         }
         text
     }
@@ -127,6 +139,23 @@ impl Config {
     }
 }
 
+/// Reads the `recent` line: `placeId:name|placeId:name`, newest first.
+fn parse_recent(value: &str) -> Vec<(u64, String)> {
+    value
+        .split('|')
+        .filter_map(|item| {
+            let (place_id, name) = item.split_once(':')?;
+            let place_id = place_id.trim().parse::<u64>().ok()?;
+            let name = name.trim();
+            if name.is_empty() {
+                return None;
+            }
+            Some((place_id, name.to_string()))
+        })
+        .take(8)
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -143,10 +172,33 @@ mod tests {
             welcome_seen: true,
             last_tab: "friends".to_string(),
             player: Some("sober".to_string()),
+            recent: Vec::new(),
         };
         let text = config.render();
         assert_eq!(Config::parse(&text), config);
         assert!(text.contains("player = sober"));
+    }
+
+    #[test]
+    fn recently_played_games_round_trip_in_order() {
+        let config = Config {
+            recent: vec![
+                (920587237, "Island".to_string()),
+                (1234, "Racing: the sequel".to_string()),
+            ],
+            ..Config::default()
+        };
+        let text = config.render();
+        assert!(text.contains("recent = 920587237:Island|1234:Racing: the sequel"));
+        assert_eq!(Config::parse(&text).recent, config.recent);
+    }
+
+    #[test]
+    fn a_broken_recent_line_loses_only_the_broken_entries() {
+        let config = Config::parse("recent = 42:Island|nope:Bad||7:Also|9:\n");
+        assert_eq!(config.recent.len(), 2);
+        assert_eq!(config.recent[0], (42, "Island".to_string()));
+        assert_eq!(config.recent[1], (7, "Also".to_string()));
     }
 
     #[test]
@@ -176,6 +228,7 @@ mod tests {
             welcome_seen: true,
             last_tab: "profile".to_string(),
             player: Some("sober".to_string()),
+            recent: vec![(9, "Island".to_string())],
         };
         config.save().expect("the config directory is writable");
         assert_eq!(Config::load(), config);

@@ -220,6 +220,7 @@ fn build(options: &Options, settings: &config::Config, columns: u32, rows: u32) 
     let player = options.player.clone().or_else(|| settings.player.clone());
     app.player_override = player.clone();
     app.player = player.or_else(launch::player_path);
+    app.recent = settings.recent.clone();
     app.welcome = !settings.welcome_seen && !options.still;
     // Reopen the tab that was open last time, unless the command line said otherwise.
     if !options.still && options.page.is_empty() && options.place.is_none() {
@@ -399,6 +400,7 @@ fn save_settings(app: &App, settings: &config::Config) {
             settings.last_tab.clone()
         },
         player: app.player_override.clone().or_else(|| settings.player.clone()),
+        recent: app.recent.clone(),
     };
     if updated != *settings {
         let _ = updated.save();

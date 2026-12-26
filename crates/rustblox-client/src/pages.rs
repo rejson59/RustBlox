@@ -192,6 +192,32 @@ fn home(app: &App, width: usize) -> Content {
     }
     content.blank();
 
+    // Recently played: the games this client handed to Roblox, newest first.
+    let recent = app.visible_recent();
+    if !recent.is_empty() {
+        content.push(widgets::section(
+            "Recently played in Roblox",
+            &format!("{} games", recent.len()),
+            width,
+        ));
+        for (index, (place_id, name)) in recent.iter().enumerate() {
+            let selected = app.home_cursor == places.len() + index;
+            let marker = if selected { paint("▸", theme::ACCENT) } else { " ".to_string() };
+            let colour = if selected { theme::ACCENT } else { theme::TEXT };
+            let line = format!(
+                "  {} {}  {}",
+                marker,
+                paint(&format!("{:<26}", theme::truncate(name, 26)), colour),
+                paint(&format!("▶ play · place {}", place_id), theme::FAINT)
+            );
+            content.push(theme::fit(&line, width));
+            if selected {
+                content.focus_line = Some(content.lines.len() - 1);
+            }
+        }
+        content.blank();
+    }
+
     // Popular: the charts.
     let games = app.visible_games();
     let note = if app.games_loading {
@@ -219,14 +245,22 @@ fn home(app: &App, width: usize) -> Content {
                     CARD_WIDTH - 2,
                     CARD_HEIGHT - 4,
                 );
-                widgets::card(&game.name, &game.subtitle(), &art, CARD_WIDTH, CARD_HEIGHT, app.home_cursor == places.len() + index)
+                let offset = places.len() + recent.len();
+                widgets::card(
+                    &game.name,
+                    &game.subtitle(),
+                    &art,
+                    CARD_WIDTH,
+                    CARD_HEIGHT,
+                    app.home_cursor == offset + index,
+                )
             })
             .collect();
         for line in widgets::grid(cards, per_row, width) {
             content.push(line);
         }
-        if app.home_cursor >= places.len() {
-            let card = app.home_cursor - places.len();
+        if app.home_cursor >= places.len() + recent.len() {
+            let card = app.home_cursor - places.len() - recent.len();
             content.focus_line = Some(grid_top + (card / per_row) * CARD_HEIGHT as usize);
         }
     }
@@ -541,9 +575,17 @@ fn game(app: &App, width: usize) -> Content {
     };
     content.push(theme::fit(
         &format!(
-            "    {} {}",
-            paint("p / Enter", theme::ACCENT),
-            paint(&format!("play {} in the official client", target), theme::TEXT)
+            "  {}  {}  {}",
+            theme::chip("  ▶  PLAY  ", theme::ACCENT, (18, 18, 20)),
+            paint(&app.page_title(), theme::TEXT),
+            paint(&format!("in the official client · {}", target), theme::DIM)
+        ),
+        width,
+    ));
+    content.push(theme::fit(
+        &format!(
+            "    {}",
+            paint("Enter or p — the same roblox:// link the website's Join button opens", theme::FAINT)
         ),
         width,
     ));
@@ -826,6 +868,38 @@ mod tests {
         assert!(card > first);
         app.home_cursor = 5; // third card row? (2 places + 3 cards per row)
         assert!(build(&app).focus_line.unwrap() >= card);
+    }
+
+    #[test]
+    fn the_home_page_shows_the_games_that_were_played() {
+        let mut app = app();
+        app.recent = vec![
+            (4242, "Island".to_string()),
+            (777, "Racing".to_string()),
+        ];
+        app.home_cursor = app.places.len() + 1;
+        let content = build(&app);
+        let text = content.lines.join("\n");
+        assert!(text.contains("Recently played in Roblox"), "{}", text);
+        assert!(text.contains("Island"), "{}", text);
+        assert!(text.contains("▶ play · place 4242"), "{}", text);
+        // The cursor is on the second recent game, so that line is the focused one.
+        let focused = content.focus_line.expect("the shelf has a cursor");
+        assert!(content.lines[focused].contains("Racing"), "{}", content.lines[focused]);
+        // The charts moved down by one shelf, and the grid still starts below it.
+        assert!(text.contains("Popular right now"));
+        assert_eq!(content.lines.join("\n").matches('╭').count(), 5);
+    }
+
+    #[test]
+    fn the_experience_page_has_a_play_button() {
+        let mut app = app();
+        app.games[0].place_id = 4242;
+        app.page = Page::Game;
+        app.detail_universe = Some(1);
+        let text = build(&app).lines.join("\n");
+        assert!(text.contains("PLAY"), "{}", text);
+        assert!(text.contains("in the official client"), "{}", text);
     }
 
     #[test]

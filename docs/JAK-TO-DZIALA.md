@@ -65,6 +65,8 @@ Jeśli chcesz od razu obejrzeć przykładową planszę 3D:
  Welcome back, …                        ← górna część strony
  Continue ────────── 2 on this machine   ← Twoje pliki .rbxlx z dysku
   ▸ baseplate   12 parts · 60 triangles · examples/baseplate.rbxlx
+ Recently played in Roblox ───── 3 games  ← gry, które uruchomiłeś (Enter = zagraj znowu)
+  ▸ Island                  ▶ play · place 920587237
  Popular right now ─ 24 experiences      ← kafelki z grami (ikony są prawdziwe)
   ╭────────╮ ╭────────╮ ╭────────╮
   ╰────────╯ ╰────────╯ ╰────────╯
@@ -92,8 +94,8 @@ Klawisze, które wystarczą (reszta jest pod `?`):
 1. `Enter` na kafelku gry → otwiera się **strona gry**: ikona, twórca, liczba graczy, opis i lista
    serwerów.
 2. (opcjonalnie) `↑`/`↓` → wybierasz konkretny serwer z listy.
-3. `Enter` albo `p` → RustBlox buduje link `roblox://experiences/start?placeId=…&gameInstanceId=…`
-   i przekazuje go systemowi.
+3. `Enter` albo `p` → na ekranie jest duży przycisk **▶ PLAY**; RustBlox buduje link
+   `roblox://experiences/start?placeId=…&gameInstanceId=…` i przekazuje go systemowi.
 4. System otwiera **oryginalny Roblox Player** — ten, który masz zainstalowany — i wchodzi nim
    prosto do tej gry. Dalej wszystko dzieje się już w Robloxie: logowanie, ładowanie, gra.
 
@@ -132,7 +134,9 @@ ROBLOSECURITY="wklejone-ciasteczko" ./target/release/rustblox-client
    ikony, avatary, znajomych, serwery. To zwykłe HTTPS, bez żadnych sztuczek.
 2. Rysuje wynik **w terminalu**: tekst, kolor, a ikony jako dwa piksele na znak (dlatego są
    „pikselowate", ale prawdziwe).
-3. Kiedy klikasz grę, buduje **link**, którego używa przycisk „Join" na stronie.
+3. Kiedy klikasz grę, buduje **link**, którego używa przycisk „Join" na stronie. Uruchomione gry
+   zapamiętuje na stronie głównej („Recently played"), razem z ich numerem place — dzięki temu
+   następne uruchomienie jest natychmiastowe, bez pytania API.
 4. System otwiera ten link **oryginalnym klientem Robloxa**. RustBlox nie uczestniczy w grze — on
    tylko ją podaje.
 

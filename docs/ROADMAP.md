@@ -51,6 +51,9 @@ page, the way the real one has:
   `roblox.com/games/start` form when no handler is registered. `--player` chooses the opener,
   `--no-launch` prints the command instead. RustBlox covers everything up to the session; the
   session stays with the client that is allowed to run it.
+* **A home page that remembers.** Launching a game writes it to the config, so "Recently played in
+  Roblox" sits between your places and the charts and replays with one `Enter` — and the experience
+  page has a real **▶ PLAY** button instead of a line of small text.
 * **A first run that explains itself.** One welcome card with the six keys that matter, then six
   remembered settings in `~/.config/rustblox/client.conf`: card dismissed, last tab, `--player`.
   `1`–`5` jump straight to a tab, and `?` is always the full list.

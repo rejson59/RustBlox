@@ -185,7 +185,7 @@ popular right now, and who of your friends is around.
 
 | Tab | What it shows | Where the data comes from |
 |---|---|---|
-| **Home** | continue playing, the charts, friends | the local place files, `games.roblox.com`, `friends.roblox.com` |
+| **Home** | continue playing, **recently played in Roblox**, the charts, friends | the local place files, the games you launched, `games.roblox.com`, `friends.roblox.com` |
 | **Discover** | the charts as a card grid, filtered with `/` | `games.roblox.com/v1/games/list` |
 | **Avatar** | your avatar headshot, name, join date, about text | `thumbnails.roblox.com/v1/users/avatar-headshot` |
 | **Friends** | your friends, with their headshots | `friends.roblox.com/v1/users/{id}/friends` |
@@ -200,6 +200,13 @@ The images are real: the client asks `thumbnails.roblox.com` for a 150×150 PNG,
 pixels per character cell. Until one arrives a deterministic placeholder derived from the id is
 drawn, so a card is never half-empty. Every page is laid out to exactly the terminal width and
 every frame to exactly its height, which is what lets `--still` be checked in CI.
+
+### What the home page remembers
+
+The real client opens with the games you last played, so this one does too: every hand-off is
+written down (place id and name) and the **"Recently played in Roblox"** shelf on Home plays it
+again with a single `Enter` — no network round trip, because the place id is already known. It sits
+between your own places and the charts, which is the order the real client uses.
 
 ### Speed: what is ours and what is not
 

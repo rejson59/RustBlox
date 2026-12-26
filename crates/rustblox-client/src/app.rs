@@ -175,6 +175,8 @@ pub struct App {
     pub return_page: Page,
     /// The places on this machine.
     pub places: Vec<PlaceEntry>,
+    /// Games launched from this client, newest first: `(place_id, name)`.
+    pub recent: Vec<(u64, String)>,
     /// The charts.
     pub games: Vec<GameRow>,
     /// The account's friends.
@@ -274,6 +276,7 @@ impl App {
             page: Page::Home,
             return_page: Page::Home,
             places,
+            recent: Vec::new(),
             games: Vec::new(),
             friends: Vec::new(),
             account: None,
@@ -346,6 +349,37 @@ impl App {
             .collect()
     }
 
+    /// The recently played games the search box lets through.
+    pub fn visible_recent(&self) -> Vec<&(u64, String)> {
+        let query = self.query();
+        self.recent
+            .iter()
+            .filter(|(_, name)| query.is_empty() || name.to_lowercase().contains(&query))
+            .collect()
+    }
+
+    /// Remembers a game that was just handed to the official client, newest first.
+    pub fn note_played(&mut self, place_id: u64, name: &str) {
+        if place_id == 0 || name.is_empty() {
+            return;
+        }
+        self.recent.retain(|(id, _)| *id != place_id);
+        self.recent.insert(0, (place_id, name.to_string()));
+        self.recent.truncate(6);
+    }
+
+    /// Plays a game straight from the home page's "recently played" shelf.
+    pub fn replay_recent(&mut self, index: usize) {
+        let item = match self.visible_recent().get(index) {
+            Some(item) => (*item).clone(),
+            None => return,
+        };
+        let launch = Launch::new(item.1.clone(), item.0, None);
+        self.status = format!("handing over to Roblox: {}", launch.describe());
+        self.pending_launch = Some(launch);
+        self.note_played(item.0, &item.1);
+    }
+
     /// The games the charts show, filtered by the search box.
     pub fn visible_games(&self) -> Vec<&GameRow> {
         let query = self.query();
@@ -366,7 +400,9 @@ impl App {
     /// How many focusable items the current page has.
     pub fn focus_len(&self) -> usize {
         match self.page {
-            Page::Home => self.visible_places().len() + self.visible_games().len(),
+            Page::Home => {
+                self.visible_places().len() + self.visible_recent().len() + self.visible_games().len()
+            }
             Page::Discover => self.visible_games().len(),
             Page::Friends => self.friends.len(),
             _ => 0,
@@ -535,6 +571,7 @@ impl App {
             if *place_id != 0 {
                 let launch = Launch::new(name.clone(), *place_id, server);
                 self.status = format!("handing over to Roblox: {}", launch.describe());
+                self.note_played(*place_id, name);
                 self.pending_launch = Some(launch);
                 return;
             }
@@ -572,14 +609,17 @@ impl App {
         match self.page {
             Page::Home => {
                 let places = self.visible_places().len();
+                let recent = self.visible_recent().len();
                 let cursor = self.home_cursor;
-                if cursor < places {
+                if cursor < places + recent && cursor >= places {
+                    self.replay_recent(cursor - places);
+                } else if cursor < places {
                     let path = self.visible_places()[cursor].path.clone();
                     if let Some(index) = self.places.iter().position(|place| place.path == path) {
                         self.open_place(index);
                     }
                 } else {
-                    let index = cursor - places;
+                    let index = cursor - places - recent;
                     if let Some(game) = self.visible_games().get(index) {
                         let universe = game.universe_id;
                         self.open_game(universe);
@@ -824,8 +864,9 @@ impl App {
                                     .detail_game()
                                     .map(|game| game.name.clone())
                                     .unwrap_or_else(|| "Experience".to_string());
-                                let launch = Launch::new(name, place_id, None);
+                                let launch = Launch::new(name.clone(), place_id, None);
                                 self.status = format!("handing over to Roblox: {}", launch.describe());
+                                self.note_played(place_id, &name);
                                 self.pending_launch = Some(launch);
                             }
                             Ok(_) => {
@@ -1371,6 +1412,51 @@ mod tests {
         app.start_play();
         assert!(app.pending_launch.is_none(), "nothing is opened before the id arrives");
         assert!(app.status.contains("place id"));
+    }
+
+    #[test]
+    fn playing_a_game_puts_it_on_the_recent_shelf() {
+        let mut app = app();
+        app.games[0].place_id = 4242;
+        app.open_game(1);
+        app.start_play();
+        assert_eq!(app.recent.len(), 1);
+        assert_eq!(app.recent[0], (4242, "Island".to_string()));
+
+        // Playing it again moves it to the front instead of duplicating it.
+        app.note_played(777, "Racing");
+        app.note_played(4242, "Island");
+        assert_eq!(app.recent.len(), 2);
+        assert_eq!(app.recent[0].0, 4242);
+    }
+
+    #[test]
+    fn the_recent_shelf_sits_between_the_places_and_the_charts() {
+        let mut app = app();
+        app.recent = vec![(4242, "Island".to_string())];
+        assert_eq!(app.focus_len(), 2 + 1 + 2);
+        // The second item of the shelf is the recently played game: playing it needs no network.
+        app.home_cursor = 2;
+        app.activate();
+        let launch = app.pending_launch.clone().expect("it plays straight away");
+        assert_eq!(launch.place_id, 4242);
+        // The chart cards are still after it.
+        app.pending_launch = None;
+        app.home_cursor = 3;
+        app.activate();
+        assert_eq!(app.page, Page::Game);
+    }
+
+    #[test]
+    fn the_recent_shelf_drops_the_oldest_game_and_ignores_nonsense() {
+        let mut app = app();
+        for index in 0..8 {
+            app.note_played(index + 1, "Game");
+        }
+        assert_eq!(app.recent.len(), 6);
+        app.note_played(0, "nowhere");
+        app.note_played(99, "");
+        assert_eq!(app.recent.len(), 6);
     }
 
     #[test]
