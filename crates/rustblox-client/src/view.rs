@@ -120,6 +120,16 @@ fn title_bar(app: &App) -> String {
 /// The page body, scroll-adjusted, or the viewport on the place page.
 fn body(app: &mut App) -> String {
     let rows = app.rows.saturating_sub(4).max(1) as usize;
+    if app.welcome {
+        // The card is body-shaped, so nothing else in the frame has to change.
+        app.scroll_note = String::new();
+        let mut output = String::new();
+        for line in pages::welcome(app) {
+            output.push_str(&line);
+            output.push('\n');
+        }
+        return output;
+    }
     if app.page == Page::Place {
         app.scroll_note = String::new();
         return place_body(app, rows);
@@ -317,6 +327,30 @@ mod tests {
         for line in &lines {
             assert!(visible_width(line) <= 48, "{:?}", line);
         }
+    }
+
+    #[test]
+    fn the_welcome_card_fills_the_body_without_breaking_the_frame() {
+        let mut app = busy_app(90, 24);
+        app.welcome = true;
+        let text = frame(&mut app);
+        let lines = visible_lines(&text);
+        assert_eq!(lines.len(), 24, "the frame is still exactly rows tall");
+        assert!(text.contains("Enter to start"));
+        assert!(text.contains("play the open game in the real Roblox client"));
+        assert!(text.contains("╭"));
+        for line in &lines {
+            assert!(visible_width(line) <= 90);
+        }
+    }
+
+    #[test]
+    fn the_welcome_card_survives_a_small_terminal() {
+        let mut app = busy_app(40, 12);
+        app.welcome = true;
+        let text = frame(&mut app);
+        assert_eq!(visible_lines(&text).len(), 12);
+        assert!(text.contains("RustBlox"));
     }
 
     #[test]

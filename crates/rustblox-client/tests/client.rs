@@ -156,6 +156,15 @@ fn the_experience_page_shows_the_hand_off() {
 }
 
 #[test]
+fn still_mode_never_shows_the_welcome_card_or_reads_the_settings() {
+    let output = run(&["--still", "--offline", "--columns", "80", "--rows", "24"]);
+    assert!(output.status.success());
+    let text = stdout(&output);
+    assert!(!text.contains("Enter to start"), "{}", text);
+    assert!(text.contains("Popular right now"), "{}", text);
+}
+
+#[test]
 fn unknown_flags_and_pages_are_rejected() {
     let output = run(&["--not-a-flag"]);
     assert!(!output.status.success());

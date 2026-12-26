@@ -201,6 +201,25 @@ pixels per character cell. Until one arrives a deterministic placeholder derived
 drawn, so a card is never half-empty. Every page is laid out to exactly the terminal width and
 every frame to exactly its height, which is what lets `--still` be checked in CI.
 
+### The first run, and the keys that matter
+
+The first start shows one card — what this window is and the keys that drive it — then never again.
+The keys worth memorising are six:
+
+| Key | What it does |
+|---|---|
+| `Tab` / `1`–`5` | next tab, or straight to Home, Discover, Avatar, Friends, Profile |
+| `↑ ↓ ← →` (`hjkl`) | move around; on an experience page `↑`/`↓` picks a server |
+| `Enter` | open the selected game, place or friend |
+| `p` | play the open experience in the real Roblox client (see the hand-off below) |
+| `/` | search places and games |
+| `?` | every key, plus what is and is not real here |
+
+The client remembers three things in `~/.config/rustblox/client.conf` (Windows:
+`%APPDATA%\RustBlox\client.conf`, macOS: `~/Library/Application Support/RustBlox/client.conf`):
+that the welcome card was seen, which tab was open, and the `--player` command. It is a plain text
+file, safe to edit or delete; `--no-config` ignores it entirely, and `--still` never touches it.
+
 Signing in is optional: without a cookie the Home page still opens your places and the charts, and
 the Avatar and Friends tabs explain how to sign in instead of showing an empty box. Each page
 states what it cannot do — the Experience page says in so many words that joining one of the

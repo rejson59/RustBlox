@@ -57,6 +57,87 @@ pub fn build(app: &App) -> Content {
     content.finish(width)
 }
 
+/// The one-time welcome card: what this window is, and the six keys that drive it.
+///
+/// It is body-shaped (exactly the height it is given, each line `app.columns` wide) so it can
+/// stand in for a page without any special-casing in the frame builder.
+pub fn welcome(app: &App) -> Vec<String> {
+    let width = app.columns.max(28) as usize;
+    let height = app.rows.saturating_sub(4).max(4) as usize;
+    let border = theme::ACCENT;
+
+    // Text first, so the box can be exactly as wide as the longest line.
+    let mut content: Vec<String> = vec![
+        String::new(),
+        format!(" {}  {}", paint("RustBlox", theme::ACCENT), paint("the Roblox client, in a terminal", theme::DIM)),
+        String::new(),
+        key_line("Tab  / 1-5", "switch tabs (Home, Discover, Avatar, Friends, Profile)"),
+        key_line("↑ ↓ ← →", "move around; ↑↓ also picks a server"),
+        key_line("Enter", "open a game, a place on disk, or a friend"),
+        key_line("p", "play the open game in the real Roblox client"),
+        key_line("/", "search places and games"),
+        key_line("?", "every key, and what is real here"),
+        String::new(),
+        format!(" {}", paint("Enter to start", theme::TEXT)),
+        String::new(),
+    ];
+    let inner = content
+        .iter()
+        .map(|line| visible_width(line))
+        .max()
+        .unwrap_or(0)
+        .max(20)
+        .min(width.saturating_sub(4));
+    for line in content.iter_mut() {
+        *line = theme::fit(line, inner);
+    }
+
+    let boxed_width = inner + 2;
+    let left = (width.saturating_sub(boxed_width)) / 2;
+    let mut boxed: Vec<String> = vec![theme::fit(
+        &format!("{}{}{}", " ".repeat(left), paint(&format!("╭{}╮", "─".repeat(inner)), border), ""),
+        width,
+    )];
+    for line in content.iter() {
+        boxed.push(theme::fit(
+            &format!(
+                "{}{}{}{}",
+                " ".repeat(left),
+                paint("│", border),
+                theme::fit(line, inner),
+                paint("│", border)
+            ),
+            width,
+        ));
+    }
+    boxed.push(theme::fit(
+        &format!("{}{}", " ".repeat(left), paint(&format!("╰{}╯", "─".repeat(inner)), border)),
+        width,
+    ));
+
+    // Centre it vertically, and keep the lines that fit.
+    let mut lines: Vec<String> = Vec::with_capacity(height);
+    let top = (height.saturating_sub(boxed.len())) / 2;
+    for _ in 0..top {
+        lines.push(String::new());
+    }
+    for line in boxed.into_iter().take(height.saturating_sub(top)) {
+        lines.push(line);
+    }
+    while lines.len() < height {
+        lines.push(String::new());
+    }
+    lines
+}
+
+fn key_line(keys: &str, what: &str) -> String {
+    format!(
+        " {}  {}",
+        paint(&format!("{:<10}", keys), theme::ACCENT),
+        paint(what, theme::TEXT)
+    )
+}
+
 /// The greeting line that opens every shelf.
 fn greeting(app: &App) -> String {
     match &app.account {
@@ -318,6 +399,13 @@ fn profile(app: &App, width: usize) -> Content {
                 width,
             ));
             content.push(widgets::field("roblox app", &app.player_line(), width));
+    content.push(widgets::field(
+        "settings",
+        &crate::config::Config::path()
+            .map(|path| path.display().to_string())
+            .unwrap_or_else(|| "not saved on this system".to_string()),
+        width,
+    ));
         }
         None => {
             for line in signed_out(app, width) {
@@ -439,6 +527,13 @@ fn game(app: &App, width: usize) -> Content {
     content.blank();
     content.push(widgets::section("Play", "", width));
     content.push(widgets::field("roblox app", &app.player_line(), width));
+    content.push(widgets::field(
+        "settings",
+        &crate::config::Config::path()
+            .map(|path| path.display().to_string())
+            .unwrap_or_else(|| "not saved on this system".to_string()),
+        width,
+    ));
     let target = match app.selected_server() {
         Some(server) => format!("this exact server ({})", &server.id[..server.id.len().min(8)]),
         None => "the experience (Roblox picks a server)".to_string(),
@@ -562,10 +657,11 @@ fn help(app: &App, width: usize) -> Content {
     content.blank();
     content.push(widgets::section("Keys", "", width));
     content.blank();
-    let bindings: [(&str, &str); 13] = [
+    let bindings: [(&str, &str); 14] = [
         ("↑ ↓ ← →", "move around a page, orbit the camera in a place"),
         ("Enter", "open the selected place, experience or friend"),
         ("Tab", "next tab (Home, Discover, Avatar, Friends, Profile)"),
+        ("1 – 5", "go straight to a tab"),
         ("/", "search the places and the charts"),
         ("r", "reload the charts"),
         ("s", "reload a server list"),
@@ -608,6 +704,13 @@ fn help(app: &App, width: usize) -> Content {
         content.push(theme::fit(&format!("    {}", paint(&line, theme::DIM)), width));
     }
     content.push(widgets::field("roblox app", &app.player_line(), width));
+    content.push(widgets::field(
+        "settings",
+        &crate::config::Config::path()
+            .map(|path| path.display().to_string())
+            .unwrap_or_else(|| "not saved on this system".to_string()),
+        width,
+    ));
     content.blank();
     content.push(theme::fit(
         &format!(

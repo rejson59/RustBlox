@@ -75,6 +75,7 @@ engine:
 | `theme.rs` | colours, painting, and every width-aware text operation (`fit`, `wrap`, `count`) |
 | `data.rs` | place discovery and lazy loading, plus the Web API models and fetchers |
 | `launch.rs` | the hand-off to the official client: `roblox://` deep links, the platform opener, `--player` |
+| `config.rs` | the three remembered settings, in a plain `key = value` file; forgiving parse, atomic save |
 | `terminal.rs` | `stty` raw mode, alternate screen, terminal size, escape-sequence decoding |
 | `main.rs` | argument parsing, the event loop, `--still` for CI |
 
@@ -103,6 +104,13 @@ A frame is built like this: the terminal is measured, the viewport is rendered a
 two rows vertically), `to_halfblocks` downsamples it by averaging, and the result is padded to the
 terminal exactly. Nothing is drawn incrementally, so a frame is a pure function of the app state —
 which is why the layout is unit-tested and why `--still` can dump one frame to stdout.
+
+### The welcome card, and why the layout is a pure function
+
+`pages::welcome` returns exactly `rows - 4` lines of exactly `columns` width, like every other
+page, so the frame builder does not special-case it — `App::welcome` just selects it instead of the
+page body. The card lists the six keys a person actually needs; `?` lists all of them. Dismissing it
+sets `App::welcome = false`, and the event loop writes that to `config.rs` so it never comes back.
 
 ### Where the session lives
 

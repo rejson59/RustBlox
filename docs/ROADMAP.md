@@ -51,6 +51,9 @@ page, the way the real one has:
   `roblox.com/games/start` form when no handler is registered. `--player` chooses the opener,
   `--no-launch` prints the command instead. RustBlox covers everything up to the session; the
   session stays with the client that is allowed to run it.
+* **A first run that explains itself.** One welcome card with the six keys that matter, then six
+  remembered settings in `~/.config/rustblox/client.conf`: card dismissed, last tab, `--player`.
+  `1`–`5` jump straight to a tab, and `?` is always the full list.
 * **An event loop that repaints by itself.** A 100 ms keyboard timeout (`stty min 0 time 1`) means
   a thumbnail or a chart arriving in the background appears without waiting for a key press.
 

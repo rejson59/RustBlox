@@ -20,6 +20,7 @@
 //! Help page and in the README instead of being pretended away with a stub.
 
 mod app;
+mod config;
 mod data;
 mod launch;
 mod pages;
@@ -54,13 +55,14 @@ Flags
   --columns <n>        width for --still (default: 100)
   --rows <n>           height for --still (default: 32)
   --offline            never touch the network
+  --no-config          ignore the saved settings (last tab, welcome card, player)
   --help               this text
   --version            the version
 
 Keys
   ↑ ↓ ← →              move around a page, orbit the camera in a place
   Enter                open the selected place, experience or friend
-  Tab                  next tab (Home, Discover, Avatar, Friends, Profile)
+  Tab  / 1-5           next tab, or straight to one (Home, Discover, Avatar, Friends, Profile)
   /                    search the places and the charts
   r                    reload the charts
   s                    reload a server list
@@ -90,6 +92,7 @@ struct Options {
     offline: bool,
     no_launch: bool,
     player: Option<String>,
+    no_config: bool,
 }
 
 fn main() {
@@ -115,10 +118,16 @@ fn run() -> rustblox_core::Result<()> {
         }
     };
 
+    let settings = if options.still || options.no_config {
+        config::Config::default()
+    } else {
+        config::Config::load()
+    };
+
     if options.still {
-        return run_still(&options);
+        return run_still(&options, &settings);
     }
-    run_interactive(&options)
+    run_interactive(&options, settings)
 }
 
 fn parse(args: &[String]) -> Result<Option<Options>, String> {
@@ -135,6 +144,7 @@ fn parse(args: &[String]) -> Result<Option<Options>, String> {
         offline: false,
         no_launch: false,
         player: None,
+        no_config: false,
     };
     let mut index = 0;
     while index < args.len() {
@@ -163,6 +173,7 @@ fn parse(args: &[String]) -> Result<Option<Options>, String> {
             "--offline" => options.offline = true,
             "--no-launch" => options.no_launch = true,
             "--player" => options.player = Some(value("--player")?),
+            "--no-config" => options.no_config = true,
             "--place" => options.place = Some(value("--place")?),
             "--cookie" => options.cookie = Some(value("--cookie")?),
             "--columns" => {
@@ -198,11 +209,21 @@ fn parse(args: &[String]) -> Result<Option<Options>, String> {
 }
 
 /// Builds the app for either mode, loading `--place` if one was given.
-fn build(options: &Options, columns: u32, rows: u32) -> App {
+fn build(options: &Options, settings: &config::Config, columns: u32, rows: u32) -> App {
     let cookie = if options.offline { None } else { options.cookie.clone() };
     let mut app = App::new(cookie, columns, rows);
-    app.player_override = options.player.clone();
-    app.player = options.player.clone().or_else(launch::player_path);
+    let player = options.player.clone().or_else(|| settings.player.clone());
+    app.player_override = player.clone();
+    app.player = player.or_else(launch::player_path);
+    app.welcome = !settings.welcome_seen && !options.still;
+    // Reopen the tab that was open last time, unless the command line said otherwise.
+    if !options.still && options.page.is_empty() && options.place.is_none() {
+        if let Some(page) = page_from_name(&settings.last_tab) {
+            if page.is_tab() {
+                app.go_tab(page);
+            }
+        }
+    }
     if let Some(path) = &options.place {
         let name = path
             .rsplit('/')
@@ -218,10 +239,10 @@ fn build(options: &Options, columns: u32, rows: u32) -> App {
 }
 
 /// `--still`: one frame as text, no raw mode, no event loop.
-fn run_still(options: &Options) -> rustblox_core::Result<()> {
+fn run_still(options: &Options, settings: &config::Config) -> rustblox_core::Result<()> {
     let columns = options.columns.max(40);
     let rows = options.rows.max(12);
-    let mut app = build(options, columns, rows);
+    let mut app = build(options, settings, columns, rows);
 
     let page = if options.page.is_empty() {
         if options.place.is_some() {
@@ -328,10 +349,28 @@ fn perform_launch(app: &mut App, options: &Options) {
     app.status = message;
 }
 
+/// Remembers the things worth remembering: that the card was seen, the open tab, the player command.
+///
+/// Failing to save is not worth interrupting anyone over — the client works fine with defaults.
+fn save_settings(app: &App, settings: &config::Config) {
+    let updated = config::Config {
+        welcome_seen: settings.welcome_seen || !app.welcome,
+        last_tab: if app.page.is_tab() {
+            app.page.config_name().to_string()
+        } else {
+            settings.last_tab.clone()
+        },
+        player: app.player_override.clone().or_else(|| settings.player.clone()),
+    };
+    if updated != *settings {
+        let _ = updated.save();
+    }
+}
+
 /// The interactive client.
-fn run_interactive(options: &Options) -> rustblox_core::Result<()> {
+fn run_interactive(options: &Options, settings: config::Config) -> rustblox_core::Result<()> {
     let (columns, rows) = terminal::size();
-    let mut app = build(options, columns, rows);
+    let mut app = build(options, &settings, columns, rows);
     if !options.offline {
         app.start_account_fetch();
         app.start_games_fetch();
@@ -343,6 +382,7 @@ fn run_interactive(options: &Options) -> rustblox_core::Result<()> {
         app.status = "raw mode unavailable (no stty) — press Enter after each key".to_string();
     }
     let mut previous_size = (columns, rows);
+    let mut was_welcome = app.welcome;
     let mut stdout = std::io::stdout();
 
     loop {
@@ -355,6 +395,11 @@ fn run_interactive(options: &Options) -> rustblox_core::Result<()> {
 
         app.poll();
         perform_launch(&mut app, options);
+        if was_welcome && !app.welcome {
+            // Remember that the card was dismissed, so it never appears twice.
+            was_welcome = false;
+            save_settings(&app, &settings);
+        }
         let started = std::time::Instant::now();
         let text = view::frame(&mut app);
         app.frame_ms = started.elapsed().as_millis();
@@ -370,7 +415,10 @@ fn run_interactive(options: &Options) -> rustblox_core::Result<()> {
         };
         for key in keys {
             match app.handle(key) {
-                Command::Quit => return finish(&mut terminal, &app),
+                Command::Quit => {
+                    save_settings(&app, &settings);
+                    return finish(&mut terminal, &app);
+                }
                 Command::Refresh => {
                     app.start_games_fetch();
                     if app.page == Page::Game {
@@ -382,6 +430,7 @@ fn run_interactive(options: &Options) -> rustblox_core::Result<()> {
         }
 
         if !app.running {
+            save_settings(&app, &settings);
             return finish(&mut terminal, &app);
         }
     }
@@ -426,6 +475,7 @@ mod tests {
             "--player",
             "sober",
             "--no-launch",
+            "--no-config",
         ]);
         let options = parse(&args).unwrap().unwrap();
         assert_eq!(options.place.as_deref(), Some("a.rbxlx"));
@@ -439,6 +489,7 @@ mod tests {
         assert_eq!(options.user, Some(7));
         assert!(!options.offline);
         assert!(options.no_launch);
+        assert!(options.no_config);
         assert_eq!(options.player.as_deref(), Some("sober"));
     }
 
@@ -501,8 +552,9 @@ mod tests {
             offline: true,
             no_launch: true,
             player: None,
+            no_config: true,
         };
-        let mut app = build(&options, 60, 20);
+        let mut app = build(&options, &config::Config::default(), 60, 20);
         app.page = page_from_name(&options.page).unwrap();
         let text = view::frame(&mut app);
         assert_eq!(text.trim_end_matches('\n').lines().count(), 20);
@@ -525,8 +577,9 @@ mod tests {
             offline: true,
             no_launch: true,
             player: None,
+            no_config: true,
         };
-        let app = build(&options, 80, 24);
+        let app = build(&options, &config::Config::default(), 80, 24);
         assert_eq!(app.places.len(), 1);
         assert!(app.places[0].scene().is_some(), "the example place should load");
         let page = if options.page.is_empty() { Page::Place } else { Page::Home };

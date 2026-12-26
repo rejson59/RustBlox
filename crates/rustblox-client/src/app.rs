@@ -63,6 +63,21 @@ impl Page {
         TABS.iter().position(|tab| *tab == self)
     }
 
+    /// The name [`crate::config`] stores for this tab, i.e. what `--page` also accepts.
+    pub fn config_name(self) -> &'static str {
+        match self {
+            Page::Home => "home",
+            Page::Discover => "discover",
+            Page::Avatar => "avatar",
+            Page::Friends => "friends",
+            Page::Profile => "profile",
+            Page::Game => "game",
+            Page::User => "user",
+            Page::Help => "help",
+            Page::Place => "place",
+        }
+    }
+
     /// Whether the page is one of the tabs.
     pub fn is_tab(self) -> bool {
         self.tab_index().is_some()
@@ -222,6 +237,8 @@ pub struct App {
     pub scroll_note: String,
     /// How long the last frame took.
     pub frame_ms: u128,
+    /// Whether the one-time welcome card is on screen.
+    pub welcome: bool,
     /// Whether the client should keep running.
     pub running: bool,
     cookie: Option<String>,
@@ -282,6 +299,7 @@ impl App {
             scroll: 0,
             scroll_note: String::new(),
             frame_ms: 0,
+            welcome: false,
             running: true,
             cookie,
             sender,
@@ -797,8 +815,29 @@ impl App {
             self.running = false;
             return Command::Quit;
         }
+        if self.welcome {
+            // The card only gets out of the way; every key that a person would try works.
+            if matches!(
+                key,
+                Key::Enter | Key::Escape | Key::Space | Key::Char('q') | Key::Char('?')
+            ) {
+                self.welcome = false;
+                self.status = "press ? any time for every key".to_string();
+            }
+            return Command::None;
+        }
         if self.search.is_some() {
             return self.handle_search(key);
+        }
+        // Only outside the search box: a digit there is part of the query.
+        if let Key::Char(digit) = key {
+            if ('1'..='5').contains(&digit) {
+                let index = (digit as u8 - b'1') as usize;
+                if let Some(page) = TABS.get(index) {
+                    self.go_tab(*page);
+                    return Command::None;
+                }
+            }
         }
 
         match key {
@@ -1254,6 +1293,49 @@ mod tests {
         assert_eq!(app.servers_cursor, 1);
         app.move_server(1);
         assert_eq!(app.servers_cursor, 0);
+    }
+
+    #[test]
+    fn the_welcome_card_swallows_one_key_and_then_gets_out_of_the_way() {
+        let mut app = app();
+        app.welcome = true;
+        // A letter that would normally move the cursor does nothing while the card is up.
+        app.handle(Key::Char('j'));
+        assert!(app.welcome);
+        assert_eq!(app.cursor(), 0);
+        app.handle(Key::Enter);
+        assert!(!app.welcome);
+        app.handle(Key::Char('j'));
+        assert_eq!(app.cursor(), 1);
+    }
+
+    #[test]
+    fn the_number_keys_jump_straight_to_a_tab() {
+        let mut app = app();
+        for (digit, expected) in [
+            ('1', Page::Home),
+            ('2', Page::Discover),
+            ('3', Page::Avatar),
+            ('4', Page::Friends),
+            ('5', Page::Profile),
+        ] {
+            app.go_tab(Page::Place);
+            app.handle(Key::Char(digit));
+            assert_eq!(app.page, expected, "{} did not open {:?}", digit, expected);
+        }
+        // Out of range digits are simply not shortcuts.
+        app.go_tab(Page::Home);
+        app.handle(Key::Char('9'));
+        assert_eq!(app.page, Page::Home);
+    }
+
+    #[test]
+    fn every_page_has_a_config_name() {
+        for page in TABS {
+            assert!(!page.config_name().is_empty());
+        }
+        assert_eq!(Page::Home.config_name(), "home");
+        assert_eq!(Page::Place.config_name(), "place");
     }
 
     #[test]
