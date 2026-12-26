@@ -95,6 +95,52 @@ pub enum Command {
     Refresh,
 }
 
+/// Something a click can do.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Hit {
+    /// Switch to a tab (the top bar).
+    Tab(Page),
+    /// Select an item on the home page's focus list and open it.
+    Home(usize),
+    /// Select a card on Discover and open it.
+    Discover(usize),
+    /// Select a friend and open their profile.
+    Friend(usize),
+    /// Select one of the servers on an experience page.
+    Server(usize),
+    /// The PLAY button.
+    Play,
+    /// The "open on roblox.com" line.
+    OpenUrl,
+}
+
+/// A clickable area of the screen, in 1-based terminal cells, inclusive on both ends.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Hotspot {
+    /// Leftmost column.
+    pub x0: u16,
+    /// Top row.
+    pub y0: u16,
+    /// Rightmost column.
+    pub x1: u16,
+    /// Bottom row.
+    pub y1: u16,
+    /// What a click there does.
+    pub hit: Hit,
+}
+
+impl Hotspot {
+    /// A rectangle from a content position (0-based cells inside the page body).
+    pub fn content(x0: u16, y0: u16, x1: u16, y1: u16, hit: Hit) -> Hotspot {
+        Hotspot { x0, y0, x1, y1, hit }
+    }
+
+    /// Whether a click landed inside.
+    pub fn contains(&self, x: u16, y: u16) -> bool {
+        x >= self.x0 && x <= self.x1 && y >= self.y0 && y <= self.y1
+    }
+}
+
 /// The orbit camera plus the render toggles of the place viewport.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Orbit {
@@ -227,6 +273,8 @@ pub struct App {
     pub pending_launch: Option<Launch>,
     /// A URL waiting to be opened in the browser (the parts of the site RustBlox does not cover).
     pub pending_url: Option<String>,
+    /// Everything a click can hit, in screen coordinates, rebuilt by every frame.
+    pub hotspots: Vec<Hotspot>,
     /// The `roblox://` opener the user asked for with `--player`, if any.
     pub player_override: Option<String>,
     /// The official client, when one was found on this machine.
@@ -302,6 +350,7 @@ impl App {
             status,
             pending_launch: None,
             pending_url: None,
+            hotspots: Vec::new(),
             player_override: None,
             player: None,
             columns,
@@ -448,6 +497,65 @@ impl App {
     // ---------------------------------------------------------------------------------
     // Navigation
     // ---------------------------------------------------------------------------------
+
+    /// Handles a click or a wheel turn.
+    pub fn handle_mouse(&mut self, mouse: crate::terminal::Mouse) {
+        use crate::terminal::{MouseButton, MouseKind};
+        match mouse.kind {
+            MouseKind::Press(MouseButton::Left) => {
+                self.click(mouse.x, mouse.y);
+            }
+            MouseKind::WheelUp => self.wheel(-1),
+            MouseKind::WheelDown => self.wheel(1),
+            _ => {}
+        }
+    }
+
+    /// Acts on a click at a screen position, if it landed on something.
+    pub fn click(&mut self, x: u16, y: u16) {
+        let hit = self
+            .hotspots
+            .iter()
+            .rev()
+            .find(|spot| spot.contains(x, y))
+            .map(|spot| spot.hit);
+        let hit = match hit {
+            Some(hit) => hit,
+            None => return,
+        };
+        match hit {
+            Hit::Tab(page) => self.go_tab(page),
+            Hit::Home(index) => {
+                self.home_cursor = index;
+                self.activate();
+            }
+            Hit::Discover(index) => {
+                self.discover_cursor = index;
+                self.activate();
+            }
+            Hit::Friend(index) => {
+                self.friends_cursor = index;
+                self.activate();
+            }
+            Hit::Server(index) => {
+                self.servers_cursor = index;
+                self.status = format!("server {} selected", index + 1);
+            }
+            Hit::Play => self.start_play(),
+            Hit::OpenUrl => self.open_in_browser(),
+        }
+    }
+
+    /// Moves the cursor with the wheel, one row of whatever the page is showing.
+    pub fn wheel(&mut self, delta: i32) {
+        match self.page {
+            Page::Home | Page::Discover => self.move_cursor_rows(delta),
+            Page::Friends => self.move_cursor(delta * 3),
+            Page::Game => self.move_server(delta),
+            Page::Place => {}
+            _ => self.move_cursor(delta),
+        }
+    }
 
     /// Switches to a tab, remembering nothing else.
     pub fn go_tab(&mut self, page: Page) {
@@ -911,6 +1019,10 @@ impl App {
     /// Handles one key press.
     pub fn handle(&mut self, key: Key) -> Command {
         self.dirty = true;
+        if let Key::Mouse(mouse) = key {
+            self.handle_mouse(mouse);
+            return Command::None;
+        }
         if key == Key::Char('\u{3}') {
             self.running = false;
             return Command::Quit;
@@ -1485,6 +1597,53 @@ mod tests {
         let read = app.load_one_place();
         assert_eq!(read, app.places.len() > 0, "one file per call, if there is one");
         assert!(app.dirty || app.places.is_empty());
+    }
+
+    #[test]
+    fn a_click_dispatches_to_whatever_is_under_it() {
+        let mut app = app();
+        app.hotspots = vec![
+            Hotspot { x0: 1, y0: 1, x1: 10, y1: 1, hit: Hit::Tab(Page::Friends) },
+            Hotspot { x0: 2, y0: 6, x1: 30, y1: 6, hit: Hit::Home(2) },
+        ];
+        app.click(5, 1);
+        assert_eq!(app.page, Page::Friends);
+
+        app.go_tab(Page::Home);
+        app.click(4, 6);
+        assert_eq!(app.page, Page::Game, "the third home item is the first chart card");
+
+        // A click on nothing does nothing.
+        app.go_tab(Page::Home);
+        app.hotspots = Vec::new();
+        app.click(4, 6);
+        assert_eq!(app.page, Page::Home);
+    }
+
+    #[test]
+    fn the_wheel_moves_the_cursor_a_row_at_a_time() {
+        let mut app = app();
+        app.games = (0..6_u64)
+            .map(|index| GameRow {
+                universe_id: index + 1,
+                name: format!("Game {}", index),
+                ..GameRow::default()
+            })
+            .collect();
+        assert_eq!(app.focus_len(), 2 + 6);
+        app.wheel(1);
+        assert_eq!(app.cursor(), app.grid_columns());
+        app.wheel(-1);
+        assert_eq!(app.cursor(), 0);
+
+        app.page = Page::Game;
+        app.servers = Some(vec![
+            ServerRow { id: "a".to_string(), ..ServerRow::default() },
+            ServerRow { id: "b".to_string(), ..ServerRow::default() },
+        ]);
+        app.servers_cursor = 0;
+        app.wheel(1);
+        assert_eq!(app.servers_cursor, 1);
     }
 
     #[test]

@@ -4,7 +4,7 @@
 //! report which line the cursor is on so the frame can scroll it into view. Nothing here writes
 //! to the terminal, which is what lets the layout be unit-tested.
 
-use crate::app::{short_error, App, Page};
+use crate::app::{short_error, App, Hit, Hotspot, Page};
 use crate::data::{GameRow, ServerRow};
 use crate::theme;
 use crate::theme::{paint, visible_width};
@@ -17,6 +17,8 @@ pub struct Content {
     pub lines: Vec<String>,
     /// The line the cursor is on, if the page has a cursor.
     pub focus_line: Option<usize>,
+    /// Clickable areas, in 0-based content cells; the frame moves them onto the screen.
+    pub hotspots: Vec<Hotspot>,
 }
 
 impl Content {
@@ -30,6 +32,12 @@ impl Content {
 
     fn blank(&mut self) {
         self.lines.push(String::new());
+    }
+
+    /// Registers a full-width clickable line at content row `y`.
+    fn hot_row(&mut self, y: usize, width: usize, hit: Hit) {
+        self.hotspots
+            .push(Hotspot::content(0, y as u16, width.saturating_sub(1) as u16, y as u16, hit));
     }
 
     fn finish(mut self, width: usize) -> Content {
@@ -76,6 +84,7 @@ pub fn welcome(app: &App) -> Vec<String> {
         String::new(),
         key_line("Tab  / 1-5", "switch tabs (Home, Discover, Avatar, Friends, Profile)"),
         key_line("↑ ↓ ← →", "move around; ↑↓ also picks a server"),
+        key_line("mouse", "click a tab or a card; the wheel moves the selection"),
         key_line("Enter  / p", "open the selected thing, or play it in the real Roblox client"),
         key_line("/", "search places and games"),
         key_line("?", "every key, and what is real here"),
@@ -185,8 +194,10 @@ fn home(app: &App, width: usize) -> Content {
         for (index, place) in places.iter().enumerate() {
             let selected = app.page == Page::Home && app.home_cursor == index;
             content.push(widgets::place_row(place, width, selected));
+            let line = content.lines.len() - 1;
+            content.hot_row(line, width, Hit::Home(index));
             if selected {
-                content.focus_line = Some(content.lines.len() - 1);
+                content.focus_line = Some(line);
             }
         }
     }
@@ -211,8 +222,10 @@ fn home(app: &App, width: usize) -> Content {
                 paint(&format!("▶ play · place {}", place_id), theme::FAINT)
             );
             content.push(theme::fit(&line, width));
+            let line_index = content.lines.len() - 1;
+            content.hot_row(line_index, width, Hit::Home(places.len() + index));
             if selected {
-                content.focus_line = Some(content.lines.len() - 1);
+                content.focus_line = Some(line_index);
             }
         }
         content.blank();
@@ -258,6 +271,19 @@ fn home(app: &App, width: usize) -> Content {
             .collect();
         for line in widgets::grid(cards, per_row, width) {
             content.push(line);
+        }
+        for index in 0..games.len() {
+            let column = index % per_row;
+            let row = index / per_row;
+            let x0 = (column * (CARD_WIDTH as usize + 1)) as u16;
+            let y0 = (grid_top + row * CARD_HEIGHT as usize) as u16;
+            content.hotspots.push(Hotspot::content(
+                x0,
+                y0,
+                x0 + CARD_WIDTH as u16 - 1,
+                y0 + CARD_HEIGHT as u16 - 1,
+                Hit::Home(places.len() + recent.len() + index),
+            ));
         }
         if app.home_cursor >= places.len() + recent.len() {
             let card = app.home_cursor - places.len() - recent.len();
@@ -344,6 +370,19 @@ fn discover(app: &App, width: usize) -> Content {
     for line in widgets::grid(cards, per_row, width) {
         content.push(line);
     }
+    for index in 0..games.len() {
+        let column = index % per_row;
+        let row = index / per_row;
+        let x0 = (column * (CARD_WIDTH as usize + 1)) as u16;
+        let y0 = (grid_top + row * CARD_HEIGHT as usize) as u16;
+        content.hotspots.push(Hotspot::content(
+            x0,
+            y0,
+            x0 + CARD_WIDTH as u16 - 1,
+            y0 + CARD_HEIGHT as u16 - 1,
+            Hit::Discover(index),
+        ));
+    }
     let card = app.discover_cursor;
     content.focus_line = Some(grid_top + (card / per_row) * CARD_HEIGHT as usize);
     content
@@ -410,8 +449,10 @@ fn friends(app: &App, width: usize) -> Content {
     for (index, friend) in app.friends.iter().enumerate() {
         let selected = app.friends_cursor == index;
         content.push(widgets::friend_row(friend, app.thumbs.user(friend.id), width, selected));
+        let line = content.lines.len() - 1;
+        content.hot_row(line, width, Hit::Friend(index));
         if selected {
-            content.focus_line = Some(content.lines.len() - 1);
+            content.focus_line = Some(line);
         }
     }
     content
@@ -550,6 +591,8 @@ fn game(app: &App, width: usize) -> Content {
                 for (index, server) in servers.iter().take(8).enumerate() {
                     let selected = index == app.servers_cursor.min(servers.len() - 1);
                     content.push(server_row(server, width, selected));
+                    let line = content.lines.len() - 1;
+                    content.hot_row(line, width, Hit::Server(index));
                 }
             }
             None => content.push(theme::fit(
@@ -573,6 +616,7 @@ fn game(app: &App, width: usize) -> Content {
         Some(server) => format!("this exact server ({})", &server.id[..server.id.len().min(8)]),
         None => "the experience (Roblox picks a server)".to_string(),
     };
+    content.hot_row(content.lines.len(), width, Hit::Play);
     content.push(theme::fit(
         &format!(
             "  {}  {}  {}",
@@ -711,9 +755,10 @@ fn help(app: &App, width: usize) -> Content {
     content.blank();
     content.push(widgets::section("Keys", "", width));
     content.blank();
-    let bindings: [(&str, &str); 15] = [
+    let bindings: [(&str, &str); 16] = [
         ("↑ ↓ ← →", "move around a page, orbit the camera in a place"),
         ("Enter", "open the selected place, experience or friend; on an experience page it plays"),
+        ("mouse", "click a tab, a card or PLAY; the wheel moves the selection"),
         ("Tab", "next tab (Home, Discover, Avatar, Friends, Profile)"),
         ("1 – 5", "go straight to a tab"),
         ("/", "search the places and the charts"),

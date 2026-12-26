@@ -51,6 +51,9 @@ page, the way the real one has:
   `roblox.com/games/start` form when no handler is registered. `--player` chooses the opener,
   `--no-launch` prints the command instead. RustBlox covers everything up to the session; the
   session stays with the client that is allowed to run it.
+* **The mouse.** Clicks land on the tabs, the cards, the servers and the ▶ PLAY button, and the wheel
+  moves the selection; SGR mouse reporting, so it needs no window system. Pages register their
+  hit areas in content coordinates and the frame maps them onto the screen.
 * **A home page that remembers.** Launching a game writes it to the config, so "Recently played in
   Roblox" sits between your places and the charts and replays with one `Enter` — and the experience
   page has a real **▶ PLAY** button instead of a line of small text.

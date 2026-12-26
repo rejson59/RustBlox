@@ -5,7 +5,7 @@
 //! and two footer lines, which is exactly `rows` lines per frame at exactly `columns` characters
 //! per line, so nothing jumps around when you change page.
 
-use crate::app::{App, Page, TABS};
+use crate::app::{App, Hit, Hotspot, Page, TABS};
 use crate::pages;
 use crate::theme;
 use crate::theme::{paint, visible_width};
@@ -14,6 +14,8 @@ use rustblox_render::{render, to_halfblocks};
 /// Builds a complete frame.
 pub fn frame(app: &mut App) -> String {
     let mut output = String::with_capacity(96 * 1024);
+    // Every frame rebuilds the clickable map from scratch: the layout can scroll between frames.
+    app.hotspots.clear();
     output.push_str("\x1b[H");
     output.push_str(&top_bar(app));
     output.push('\n');
@@ -48,16 +50,27 @@ fn viewport_key(app: &App, width: u32, height: u32) -> u64 {
     key
 }
 
-/// The line with the wordmark and the tabs.
-fn top_bar(app: &App) -> String {
+/// The line with the wordmark and the tabs; every tab is clickable.
+fn top_bar(app: &mut App) -> String {
     let mut left = String::new();
     left.push_str(&format!(
         " {} {} ",
         paint("▐", theme::ACCENT),
         paint(&theme::bold("RustBlox"), theme::ACCENT)
     ));
+    let mut x = visible_width(&left);
     for (index, tab) in TABS.iter().enumerate() {
         let label = format!(" {} ", tab.tab_title());
+        let label_width = visible_width(&label);
+        // The top bar is screen row 1, and the mouse counts from 1.
+        app.hotspots.push(Hotspot {
+            x0: (x + 1) as u16,
+            y0: 1,
+            x1: (x + label_width) as u16,
+            y1: 1,
+            hit: Hit::Tab(*tab),
+        });
+        x += label_width + 1;
         if app.page.tab_index() == Some(index) {
             left.push_str(&theme::chip(&label, theme::ACCENT, (18, 18, 20)));
         } else {
@@ -170,6 +183,24 @@ fn body(app: &mut App) -> String {
     let max_scroll = total.saturating_sub(rows);
     app.scroll = scroll.min(max_scroll);
     let scroll = app.scroll;
+
+    // Move the page's clickable areas onto the screen: two header rows above the body, minus
+    // whatever the body has scrolled by.
+    let top = 3_i32;
+    for spot in &content.hotspots {
+        let y0 = top + i32::from(spot.y0) - scroll as i32;
+        let y1 = top + i32::from(spot.y1) - scroll as i32;
+        if y1 < top || y0 >= top + rows as i32 {
+            continue;
+        }
+        app.hotspots.push(Hotspot {
+            x0: spot.x0 + 1,
+            y0: y0.max(top) as u16,
+            x1: spot.x1 + 1,
+            y1: y1.min(top + rows as i32 - 1) as u16,
+            hit: spot.hit,
+        });
+    }
     app.scroll_note = if max_scroll == 0 {
         String::new()
     } else {
@@ -360,6 +391,56 @@ mod tests {
         for line in &lines {
             assert!(visible_width(line) <= 48, "{:?}", line);
         }
+    }
+
+    #[test]
+    fn the_frame_maps_clicks_onto_the_tabs_and_the_shelf() {
+        let mut app = busy_app(100, 30);
+        frame(&mut app);
+        let tabs: Vec<&Hotspot> = app
+            .hotspots
+            .iter()
+            .filter(|spot| matches!(spot.hit, Hit::Tab(_)))
+            .collect();
+        assert_eq!(tabs.len(), TABS.len(), "every tab is clickable");
+        assert!(tabs.iter().all(|spot| spot.y0 == 1 && spot.y1 == 1));
+
+        // Content line 0 is blank, 1 the greeting, 2 blank, 3 the section heading, so the first
+        // place row is content line 4: screen row 3 (two header lines, 1-based) + 4.
+        let first = app
+            .hotspots
+            .iter()
+            .find(|spot| spot.hit == Hit::Home(0))
+            .expect("the first place is clickable");
+        assert_eq!(first.y0, 7, "content line 4 is screen row 7");
+        assert_eq!(first.x0, 1, "the mouse counts from 1");
+    }
+
+    #[test]
+    fn clicks_follow_the_content_when_the_page_scrolls() {
+        let mut app = busy_app(100, 16);
+        app.page = Page::Discover;
+        // Six cards, four per row: the second card row starts on content line 13, which is below
+        // the twelve-line body, so selecting it has to scroll.
+        app.discover_cursor = 4;
+        frame(&mut app);
+        assert!(app.scroll > 0, "the body should have scrolled");
+        let scrolled = app
+            .hotspots
+            .iter()
+            .find(|spot| spot.hit == Hit::Discover(4))
+            .expect("the fifth card is clickable")
+            .y0;
+        assert!(
+            scrolled >= 3 && scrolled < 3 + 12,
+            "row {} should be inside the body",
+            scrolled
+        );
+        // Nothing outside the body is clickable.
+        assert!(app
+            .hotspots
+            .iter()
+            .all(|spot| spot.y0 >= 1 && spot.y1 <= 16));
     }
 
     #[test]

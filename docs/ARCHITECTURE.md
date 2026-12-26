@@ -123,6 +123,18 @@ page, so the frame builder does not special-case it — `App::welcome` just sele
 page body. The card lists the six keys a person actually needs; `?` lists all of them. Dismissing it
 sets `App::welcome = false`, and the event loop writes that to `config.rs` so it never comes back.
 
+### Clicks without a window system
+
+The client turns on SGR mouse reporting (`ESC[?1000h ESC[?1006h`) with the alternate screen, so the
+terminal sends clicks as `ESC[<button;x;yM` — plain bytes the existing key parser already receives.
+`terminal::decode_mouse` turns them into a `Key::Mouse`, and the app turns them into actions through
+`App::hotspots`: a list of rectangles in 1-based screen cells that the frame rebuilds from scratch.
+
+Pages register their clickable areas in *content* coordinates (the row a card sits on, before
+scrolling); `view::body` translates them onto the screen by adding the two header rows and
+subtracting the scroll offset, dropping anything that scrolled out of view. That keeps the pages
+free of screen coordinates — the same property that makes their layout testable.
+
 ### Where the session lives
 
 `launch.rs` exists because of a boundary the rest of the code keeps: RustBlox can do everything up

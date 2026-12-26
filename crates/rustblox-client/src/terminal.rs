@@ -10,10 +10,11 @@ use rustblox_core::{Error, Result};
 use std::io::{self, Read, Write};
 use std::process::{Command, Stdio};
 
-/// Entering the alternate screen restores the user's scrollback on exit.
-const ENTER_SCREEN: &str = "\x1b[?1049h\x1b[?25l";
-/// Leaving it, and putting the cursor back.
-const LEAVE_SCREEN: &str = "\x1b[?25h\x1b[?1049l";
+/// Entering the alternate screen restores the user's scrollback on exit; mouse reporting is SGR
+/// style (`1006`), which is what lets clicks and wheel turns be decoded from ordinary input.
+const ENTER_SCREEN: &str = "\x1b[?1049h\x1b[?25l\x1b[?1000h\x1b[?1006h";
+/// Leaving it, putting the cursor back and switching mouse reporting off again.
+const LEAVE_SCREEN: &str = "\x1b[?1006l\x1b[?1000l\x1b[?25h\x1b[?1049l";
 
 /// A terminal in raw mode; dropping it restores everything.
 pub struct Terminal {
@@ -106,6 +107,43 @@ pub fn size() -> (u32, u32) {
     (columns, rows)
 }
 
+/// Which mouse button was used.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MouseButton {
+    /// Left button.
+    Left,
+    /// Middle button.
+    Middle,
+    /// Right button.
+    Right,
+}
+
+/// What a mouse event was.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MouseKind {
+    /// A button went down.
+    Press(MouseButton),
+    /// A button came back up.
+    Release,
+    /// The wheel turned away from the user.
+    WheelUp,
+    /// The wheel turned towards the user.
+    WheelDown,
+    /// Movement or something the client does not use.
+    Other,
+}
+
+/// One mouse event, in 1-based terminal cells.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Mouse {
+    /// Column, 1-based.
+    pub x: u16,
+    /// Row, 1-based.
+    pub y: u16,
+    /// What happened.
+    pub kind: MouseKind,
+}
+
 /// One key press.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Key {
@@ -129,8 +167,28 @@ pub enum Key {
     Tab,
     /// Backspace / delete.
     Backspace,
+    /// A mouse event (only while mouse reporting is on, which the client turns on).
+    Mouse(Mouse),
     /// Something the client does not use.
     Unknown,
+}
+
+/// Decodes one SGR mouse report (`ESC [ < button ; x ; y M|m`).
+pub fn decode_mouse(button: u32, x: u16, y: u16, pressed: bool) -> Key {
+    // The low two bits are the button, the next bits are modifiers/motion, and 64/65 are the wheel.
+    let base = button & 0b0011_1111;
+    let kind = match base {
+        64 => MouseKind::WheelUp,
+        65 => MouseKind::WheelDown,
+        value if pressed => match value & 0b11 {
+            0 => MouseKind::Press(MouseButton::Left),
+            1 => MouseKind::Press(MouseButton::Middle),
+            2 => MouseKind::Press(MouseButton::Right),
+            _ => MouseKind::Other,
+        },
+        _ => MouseKind::Release,
+    };
+    Key::Mouse(Mouse { x, y, kind })
 }
 
 /// Decodes the bytes a terminal sends into key presses.
@@ -145,6 +203,41 @@ pub fn parse_keys(bytes: &[u8]) -> Vec<Key> {
         match byte {
             0x1b => {
                 match bytes.get(index + 1) {
+                    // SGR mouse reporting: ESC [ < button ; x ; y M (press) or m (release).
+                    Some(b'[') if matches!(bytes.get(index + 2), Some(b'<')) => {
+                        let mut cursor = index + 3;
+                        let mut numbers = [0_u32; 3];
+                        let mut field = 0;
+                        let mut final_byte = None;
+                        while let Some(byte) = bytes.get(cursor) {
+                            match byte {
+                                b'0'..=b'9' => {
+                                    numbers[field] = numbers[field] * 10 + u32::from(byte - b'0');
+                                    cursor += 1;
+                                }
+                                b';' if field < 2 => {
+                                    field += 1;
+                                    cursor += 1;
+                                }
+                                b'M' | b'm' => {
+                                    final_byte = Some(*byte);
+                                    cursor += 1;
+                                    break;
+                                }
+                                _ => break,
+                            }
+                        }
+                        keys.push(match final_byte {
+                            Some(fin) if field == 2 => decode_mouse(
+                                numbers[0],
+                                numbers[1].min(u16::MAX as u32) as u16,
+                                numbers[2].min(u16::MAX as u32) as u16,
+                                fin == b'M',
+                            ),
+                            _ => Key::Unknown,
+                        });
+                        index = cursor;
+                    }
                     Some(b'[') | Some(b'O') => {
                         let mut cursor = index + 2;
                         // Skip numeric parameters such as the "3" in "ESC [ 3 ~".
@@ -270,6 +363,37 @@ mod tests {
             parse_keys(b"\r\t\x7f "),
             vec![Key::Enter, Key::Tab, Key::Backspace, Key::Space]
         );
+    }
+
+    #[test]
+    fn decodes_sgr_mouse_clicks_and_wheel_turns() {
+        assert_eq!(
+            parse_keys(b"\x1b[<0;12;5M"),
+            vec![Key::Mouse(Mouse { x: 12, y: 5, kind: MouseKind::Press(MouseButton::Left) })]
+        );
+        assert_eq!(
+            parse_keys(b"\x1b[<0;12;5m"),
+            vec![Key::Mouse(Mouse { x: 12, y: 5, kind: MouseKind::Release })]
+        );
+        assert_eq!(
+            parse_keys(b"\x1b[<64;1;2M"),
+            vec![Key::Mouse(Mouse { x: 1, y: 2, kind: MouseKind::WheelUp })]
+        );
+        assert_eq!(
+            parse_keys(b"\x1b[<65;1;2M"),
+            vec![Key::Mouse(Mouse { x: 1, y: 2, kind: MouseKind::WheelDown })]
+        );
+        assert_eq!(
+            parse_keys(b"\x1b[<2;7;9M"),
+            vec![Key::Mouse(Mouse { x: 7, y: 9, kind: MouseKind::Press(MouseButton::Right) })]
+        );
+    }
+
+    #[test]
+    fn a_truncated_mouse_report_does_not_swallow_the_next_key() {
+        let keys = parse_keys(b"\x1b[<0;12Mq");
+        assert!(matches!(keys[0], Key::Unknown), "{:?}", keys);
+        assert!(keys.contains(&Key::Char('q')), "{:?}", keys);
     }
 
     #[test]

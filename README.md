@@ -245,12 +245,18 @@ The keys worth memorising are six:
 | `Enter` | open the selected game, place or friend; on an experience page it is the same as `p` |
 | `p` / `Enter` | play the open experience in the real Roblox client (see the hand-off below) |
 | `o` | open that experience's page on roblox.com in the browser — the rest of the site, unchanged |
+| 🖱 | click a tab, a card, a server or ▶ PLAY; the wheel moves the selection |
 | `/` | search places and games |
 | `?` | every key, plus what is and is not real here |
 
-The client remembers three things in `~/.config/rustblox/client.conf` (Windows:
+The mouse works: clicks hit the tabs, the cards, the servers and the ▶ PLAY button, and the wheel
+walks the selection (a grid row on Home and Discover, one server on an experience page). It is SGR
+mouse reporting, i.e. the terminal's own protocol — no window system involved.
+
+The client remembers four things in `~/.config/rustblox/client.conf` (Windows:
 `%APPDATA%\RustBlox\client.conf`, macOS: `~/Library/Application Support/RustBlox/client.conf`):
-that the welcome card was seen, which tab was open, and the `--player` command. It is a plain text
+that the welcome card was seen, which tab was open, the `--player` command, and the games you
+launched ("Recently played"). It is a plain text
 file, safe to edit or delete; `--no-config` ignores it entirely, and `--still` never touches it.
 
 Signing in is optional: without a cookie the Home page still opens your places and the charts, and

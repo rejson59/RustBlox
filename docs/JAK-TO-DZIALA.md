@@ -86,6 +86,7 @@ Klawisze, które wystarczą (reszta jest pod `?`):
 | `p` | zagraj (przekaż do prawdziwego Robloxa) |
 | `/` | szukaj |
 | `?` | wszystkie klawisze, `q` = wstecz |
+| **mysz** | klik w zakładkę / kafelek / serwer / **▶ PLAY**, kółko przewija zaznaczenie |
 
 ---
 
@@ -158,8 +159,9 @@ przechwytuje jego ruchu.
 
 ## 8. Gdzie są ustawienia
 
-`~/.config/rustblox/client.conf` (Windows: `%APPDATA%\RustBlox\client.conf`). Trzy rzeczy: czy
-karta powitalna została zamknięta, która zakładka była otwarta, jaka komenda `--player` była użyta.
+`~/.config/rustblox/client.conf` (Windows: `%APPDATA%\RustBlox\client.conf`). Cztery rzeczy: czy
+karta powitalna została zamknięta, która zakładka była otwarta, jaka komenda `--player` była użyta
+i gry, które uruchomiłeś (półka „Recently played").
 Zwykły plik tekstowy — można skasować. `--no-config` go ignoruje.
 
 ---
