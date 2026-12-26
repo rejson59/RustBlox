@@ -337,7 +337,7 @@ mod tests {
         let lines = visible_lines(&text);
         assert_eq!(lines.len(), 24, "the frame is still exactly rows tall");
         assert!(text.contains("Enter to start"));
-        assert!(text.contains("play the open game in the real Roblox client"));
+        assert!(text.contains("play it in the real Roblox client"));
         assert!(text.contains("╭"));
         for line in &lines {
             assert!(visible_width(line) <= 90);

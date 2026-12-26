@@ -885,10 +885,11 @@ impl App {
                 _ => {}
             },
             Page::Game => match key {
-                Key::Char('p') => self.start_play(),
+                // Enter is the obvious thing to press on an experience page, so it plays too.
+                Key::Char('p') | Key::Enter => self.start_play(),
                 Key::Up | Key::Char('k') => self.move_server(-1),
                 Key::Down | Key::Char('j') => self.move_server(1),
-                Key::Char('s') | Key::Enter => {
+                Key::Char('s') => {
                     self.servers = None;
                     self.servers_loading = false;
                     self.request_servers();
@@ -1271,6 +1272,17 @@ mod tests {
             launch.deep_link(),
             "roblox://experiences/start?placeId=4242&gameInstanceId=srv-2"
         );
+    }
+
+    #[test]
+    fn enter_on_an_experience_page_plays_it_too() {
+        let mut app = app();
+        app.games[0].place_id = 4242;
+        app.open_game(1);
+        app.handle(Key::Enter);
+        let launch = app.pending_launch.clone().expect("Enter should queue the hand-off");
+        assert_eq!(launch.place_id, 4242);
+        assert!(launch.server.is_none(), "no server list, so Roblox picks one");
     }
 
     #[test]

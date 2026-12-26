@@ -210,7 +210,7 @@ The keys worth memorising are six:
 |---|---|
 | `Tab` / `1`–`5` | next tab, or straight to Home, Discover, Avatar, Friends, Profile |
 | `↑ ↓ ← →` (`hjkl`) | move around; on an experience page `↑`/`↓` picks a server |
-| `Enter` | open the selected game, place or friend |
+| `Enter` | open the selected game, place or friend; on an experience page it is the same as `p` |
 | `p` | play the open experience in the real Roblox client (see the hand-off below) |
 | `/` | search places and games |
 | `?` | every key, plus what is and is not real here |

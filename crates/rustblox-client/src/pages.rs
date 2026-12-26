@@ -68,18 +68,19 @@ pub fn welcome(app: &App) -> Vec<String> {
 
     // Text first, so the box can be exactly as wide as the longest line.
     let mut content: Vec<String> = vec![
-        String::new(),
-        format!(" {}  {}", paint("RustBlox", theme::ACCENT), paint("the Roblox client, in a terminal", theme::DIM)),
+        format!(
+            " {}  {}",
+            paint("RustBlox", theme::ACCENT),
+            paint("the Roblox client, this time in a terminal", theme::DIM)
+        ),
         String::new(),
         key_line("Tab  / 1-5", "switch tabs (Home, Discover, Avatar, Friends, Profile)"),
         key_line("↑ ↓ ← →", "move around; ↑↓ also picks a server"),
-        key_line("Enter", "open a game, a place on disk, or a friend"),
-        key_line("p", "play the open game in the real Roblox client"),
+        key_line("Enter  / p", "open the selected thing, or play it in the real Roblox client"),
         key_line("/", "search places and games"),
         key_line("?", "every key, and what is real here"),
         String::new(),
         format!(" {}", paint("Enter to start", theme::TEXT)),
-        String::new(),
     ];
     let inner = content
         .iter()
@@ -659,7 +660,7 @@ fn help(app: &App, width: usize) -> Content {
     content.blank();
     let bindings: [(&str, &str); 14] = [
         ("↑ ↓ ← →", "move around a page, orbit the camera in a place"),
-        ("Enter", "open the selected place, experience or friend"),
+        ("Enter", "open the selected place, experience or friend; on an experience page it plays"),
         ("Tab", "next tab (Home, Discover, Avatar, Friends, Profile)"),
         ("1 – 5", "go straight to a tab"),
         ("/", "search the places and the charts"),
@@ -739,7 +740,7 @@ pub fn hints(app: &App) -> String {
         Page::Discover => "↑↓←→ move · Enter open · / search · Tab tabs · q back".to_string(),
         Page::Friends => "↑↓ move · Enter profile · q back".to_string(),
         Page::Avatar | Page::Profile => "Tab tabs · ? keys · q back".to_string(),
-        Page::Game => "↑↓ server · p play in Roblox · s servers · q back".to_string(),
+        Page::Game => "Enter/p play in Roblox · ↑↓ server · s servers · q back".to_string(),
         Page::User => "q back".to_string(),
         Page::Help => "q back".to_string(),
         Page::Place => {
