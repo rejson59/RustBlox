@@ -40,7 +40,9 @@ jobs:
       - name: Build
         id: build
         continue-on-error: true
-        run: cargo build --workspace --all-targets 2>&1 | tee /tmp/build.log
+        run: |
+          set -o pipefail
+          cargo build --workspace --all-targets 2>&1 | tee /tmp/build.log
 
       - name: Report the build log
         if: steps.build.outcome == 'failure'
@@ -64,7 +66,9 @@ jobs:
       - name: Test
         id: test
         continue-on-error: true
-        run: cargo test --workspace 2>&1 | tee /tmp/test.log
+        run: |
+          set -o pipefail
+          cargo test --workspace 2>&1 | tee /tmp/test.log
 
       - name: Report the test log
         if: steps.test.outcome == 'failure'
@@ -93,7 +97,9 @@ jobs:
       - name: Release build
         id: release
         continue-on-error: true
-        run: cargo build --workspace --release 2>&1 | tee /tmp/release.log
+        run: |
+          set -o pipefail
+          cargo build --workspace --release 2>&1 | tee /tmp/release.log
 
       - name: Report the release log
         if: steps.release.outcome == 'failure'
