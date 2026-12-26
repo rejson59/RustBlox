@@ -49,10 +49,11 @@ fn baseplate_example_structure() {
 #[test]
 fn showcase_example_structure() {
     let tree = example("showcase.rbxlx");
-    assert_eq!(tree.count(), 21);
+    // 25 instances: the root, the two services, the spinner script and 21 parts.
+    assert_eq!(tree.count(), 25);
     assert_eq!(tree.depth(), 2);
     let workspace = tree.child("Workspace").expect("Workspace service");
-    assert_eq!(workspace.children.len(), 18);
+    assert_eq!(workspace.children.len(), 22, "21 parts and one script");
     assert!(workspace.child("TowerTop").is_some());
     assert!(workspace.child("ArchBeam").is_some());
     assert!(workspace.child("Ground").is_some());
