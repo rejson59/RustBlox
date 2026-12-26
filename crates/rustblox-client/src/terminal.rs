@@ -36,6 +36,23 @@ impl Terminal {
         Ok(Terminal { raw })
     }
 
+    /// Makes a read give up after about a tenth of a second, so the event loop can redraw.
+    ///
+    /// Raw mode already turns off line buffering; this only adds the idle timeout. Without it a
+    /// read blocks until a key arrives and the client would not repaint when a background fetch
+    /// finished.
+    pub fn set_read_timeout(&self) {
+        if !self.raw {
+            return;
+        }
+        let _ = Command::new("stty")
+            .args(["min", "0", "time", "1"])
+            .stdin(Stdio::inherit())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+    }
+
     /// Whether raw mode is in effect.
     pub fn is_raw(&self) -> bool {
         self.raw
@@ -192,6 +209,25 @@ pub fn parse_keys(bytes: &[u8]) -> Vec<Key> {
         }
     }
     keys
+}
+
+/// Reads the keys that are waiting, returning an empty list when the timeout expires.
+///
+/// Only meaningful after [`Terminal::set_read_timeout`]; it is what lets the loop keep drawing
+/// while the user is idle.
+pub fn read_keys_poll() -> Result<Vec<Key>> {
+    let mut buffer = [0_u8; 64];
+    match io::stdin().read(&mut buffer) {
+        Ok(0) => Ok(Vec::new()),
+        Ok(count) => Ok(parse_keys(&buffer[..count])),
+        Err(error)
+            if error.kind() == io::ErrorKind::WouldBlock
+                || error.kind() == io::ErrorKind::Interrupted =>
+        {
+            Ok(Vec::new())
+        }
+        Err(error) => Err(Error::new(format!("reading the keyboard: {}", error))),
+    }
 }
 
 /// Blocks until at least one key arrives.

@@ -24,7 +24,7 @@ rustblox-render  rustblox-rbx  rustblox-api  (same three crates)
 | `rustblox-rbx` | `.rbxlx`/`.rbxmx` and `.rbxl`/`.rbxm` readers + writers | `core`, `codec` |
 | `rustblox-render` | shape tessellation, textures, rasteriser, PNG/OBJ/ANSI output | `core`, `codec` |
 | `rustblox-api` | JSON, HTTP transport, Web API / Open Cloud | `core` |
-| `rustblox-client` | screens, camera, terminal, event loop (the application) | `core`, `rbx`, `render`, `api` |
+| `rustblox-client` | the home page and its tabs, thumbnails, camera, terminal, event loop | `core`, `rbx`, `render`, `api` |
 | `rustblox-cli` | argument parsing, commands, output formatting | `core`, `rbx`, `render`, `api` |
 
 ## Data flow: from a file to a picture
@@ -67,11 +67,35 @@ engine:
 
 | Module | Responsibility |
 |---|---|
-| `app.rs` | the state machine: screens, menu, orbit camera, toggles, background fetches |
-| `view.rs` | a frame is a `String`: header, body, footer, and the viewport |
+| `app.rs` | the state machine: pages, tabs, cursors, orbit camera, toggles, background fetches |
+| `pages.rs` | the content of each page as lines of exactly the terminal width, plus focus lines |
+| `view.rs` | a frame is a `String`: top bar, title bar, scrolled body, footer, and the viewport |
+| `widgets.rs` | the vocabulary of the pages: cards, grids, sections, rows, fields, paragraphs |
+| `thumbs.rs` | the image cache: request, decode (`rustblox_codec::decode_png`), draw as half blocks |
+| `theme.rs` | colours, painting, and every width-aware text operation (`fit`, `wrap`, `count`) |
+| `data.rs` | place discovery and lazy loading, plus the Web API models and fetchers |
 | `terminal.rs` | `stty` raw mode, alternate screen, terminal size, escape-sequence decoding |
-| `places.rs` | place discovery and lazy loading, plus the Web API game/friend lists |
 | `main.rs` | argument parsing, the event loop, `--still` for CI |
+
+### Pages, and why the layout is testable
+
+`app.rs` owns no drawing and `pages.rs` owns no state: a page is a function of the app that
+returns lines, each exactly `columns` wide, plus the line the cursor is on. `view.rs` then slides a
+window of `rows - 4` lines over that content so the cursor is always visible, which is the only
+scroll state in the program (`App::scroll`, reset whenever the page changes). Because every widget
+is measured in *visible* cells — escape sequences are stripped by `theme::visible_width` before
+anything is padded or cut — a frame is exactly `columns × rows`, and a test can assert that.
+
+The pages are `Home` (continue playing, the charts, friends), `Discover` (the same chart as a
+grid), `Avatar`, `Friends`, `Profile`, and the detail pages `Game` (an experience and its public
+servers), `User`, `Help` and `Place` (the viewport). Five of them are tabs, which is why the top
+bar can be drawn from a single `TABS` array, and details remember the tab they were opened from so
+`Esc` goes back there.
+
+Images are fetched on worker threads, cached in `Thumbs`, and drawn the moment they arrive: a
+150×150 PNG from `thumbnails.roblox.com` is decoded by `rustblox-codec` and reduced to `▀` cells by
+`thumbs::blocks`, which averages the top and bottom half of each cell separately. A card whose
+icon has not arrived draws a placeholder derived from the universe id, so the grid never reflows.
 
 A frame is built like this: the terminal is measured, the viewport is rendered at
 `2 × columns × 4 × rows` pixels (two pixels per character cell horizontally because `▀` stacks
@@ -81,7 +105,9 @@ which is why the layout is unit-tested and why `--still` can dump one frame to s
 
 Network calls happen on background threads (`std::thread` + `std::sync::mpsc`); the event loop
 polls them and never blocks on a socket, so orbiting a place stays responsive while a game list
-loads.
+loads. In raw mode the keyboard read carries a 100 ms timeout (`stty min 0 time 1`) so the loop
+also repaints when nothing is pressed — otherwise a thumbnail arriving in the background would not
+appear until the next key.
 
 ## Design decisions
 
@@ -124,6 +150,8 @@ actually occur in files.
 | `crates/rustblox-render/src/texture.rs` | wrapped bilinear sampling, checkerboard generator |
 | `crates/rustblox-render/src/ansi.rs` | half-block downsampling to 24-bit colour text |
 | `crates/rustblox-client/src/app.rs` | the client's state machine, head-lessly testable |
+| `crates/rustblox-client/src/pages.rs` | every page as lines, with the focus line that makes scrolling work |
+| `crates/rustblox-client/src/thumbs.rs` | a PNG from the thumbnail API → `▀` half blocks, without the `image` crate |
 | `crates/rustblox-render/src/raster.rs` | near-plane clipping and the barycentric z-buffer |
 | `crates/rustblox-api/src/http.rs` | `curl --include` output → `HttpResponse`, redirect chains included |
 | `tools/rbxref.py` | the independent Python reference of the same algorithms |

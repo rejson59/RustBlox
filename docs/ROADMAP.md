@@ -27,7 +27,28 @@ An honest plan, in the order things are worth doing.
 * **ANSI output**: `to_halfblocks` turns any render into 24-bit colour text; `rustblox render
   --ansi` prints it, and the client's viewport is built on it.
 
-## v0.3 — closer to the engine
+## v0.3 — the home page (done)
+
+The client stopped being a menu with a viewport behind it and became an application with a front
+page, the way the real one has:
+
+* **A tabbed home page.** `Home` (continue playing, the charts, friends), `Discover`, `Avatar`,
+  `Friends`, `Profile`, plus `Experience`, `Player`, `Help` and `Place` detail pages. `Tab` cycles
+  the tabs, `/` searches, `?` lists every key, `Esc` goes back to the tab a detail page came from.
+* **Real images.** Game icons and avatar headshots come from `thumbnails.roblox.com` as 150×150
+  PNGs, decoded by `rustblox-codec`'s decoder and painted as `▀` half blocks — two pixels per
+  character cell — with a deterministic placeholder until each one arrives.
+* **Experience pages** with the icon, creator, visits, genre, description and the public server
+  list (players, capacity bar, ping, fps). The page says plainly that joining one of those servers
+  needs the game protocol, and points at the local place viewport instead.
+* **A layout that can be tested.** Pages are pure functions returning lines of exactly the
+  terminal width; `view.rs` scrolls a window over them to keep the cursor visible. Every widget is
+  measured in visible cells, so a frame is exactly `columns × rows` — asserted in unit tests and in
+  CI via `--still --page <name>`.
+* **An event loop that repaints by itself.** A 100 ms keyboard timeout (`stty min 0 time 1`) means
+  a thumbnail or a chart arriving in the background appears without waiting for a key press.
+
+## v0.4 — closer to the engine
 
 * `MeshPart` support: download the mesh asset (`assetdelivery.roblox.com`), parse its
   `MeshData`/`CSG` blob, cache it on disk. This is the single biggest visual upgrade left.
@@ -40,20 +61,23 @@ An honest plan, in the order things are worth doing.
 * A native window (`wgpu`/`winit`, feature-gated so the default build stays dependency-free)
   reusing the same renderer, if the project ever accepts dependencies.
 
-## v0.4 — the rest of the website, in the client
+## v0.5 — the rest of the website, in the client
 
-The client already reads the public Web API. The next step is to make every part of the website
-reachable from it, which is completely legitimate — it is the same HTTPS surface the browser uses:
+The home page now covers what you see when you are *not* in a game: charts, icons, avatars,
+friends, profiles, experiences and server lists, all from the same HTTPS endpoints the website
+calls. What is left is the interactive half:
 
-* Friends and presence, avatar thumbnails (decoded with `rustblox-codec` and drawn in colour),
-  profile pages, notifications.
-* Game pages: icons, player counts, server lists, share links. "Play" copies the join link / opens
-  the place file when you have it, and explains why it cannot start a live session.
+* Presence and notifications: who is in a game right now, the notification tray, a badge on the
+  Friends tab.
+* Share links and "copy join link" on an experience page, and a place-file picker when the
+  experience matches something on disk.
 * The CSRF token dance for `POST` requests (`XSRF-TOKEN` cookie + `X-CSRF-TOKEN` header) so the
   client can authenticate, log out and edit account settings for real.
 * Open Cloud consoles: DataStore browser, Messaging Service publisher, asset uploads.
+* Preferences: theme (the palette is already in one module), which tabs exist, whether images are
+  fetched at all.
 
-## v0.4 — authoring and tooling
+## v0.6 — authoring and tooling
 
 * Luau: syntax highlighting and *static* analysis of `Script` sources (a parser is realistic; a
   full interpreter is a project of its own).

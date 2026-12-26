@@ -3,29 +3,34 @@
 //! `rustblox-client` — the RustBlox application.
 //!
 //! ```text
-//! rustblox-client                                  # the client, with the places it can find
-//! rustblox-client --place examples/showcase.rbxlx  # open a place straight away
-//! rustblox-client --still --place a.rbxlx          # one frame as text, then exit
-//! ROBLOSECURITY=<cookie> rustblox-client           # sign in
+//! rustblox-client                                   # the home page, with the places it can find
+//! rustblox-client --place examples/showcase.rbxlx   # open a place straight away
+//! rustblox-client --still --page discover           # one frame as text, then exit
+//! ROBLOSECURITY=<cookie> rustblox-client            # sign in
 //! ```
 //!
 //! What this is: the Roblox client rewritten in Rust — the same job the official client does,
 //! implemented against the public side of Roblox. It reads the real place file formats, draws
-//! every shape the engine draws, and talks to the same Web API the website does.
+//! every shape the engine draws, shows the charts, avatars and friends the website shows, and
+//! renders a place you have locally.
 //!
 //! What it cannot be: a drop-in replacement for the *live game session*. Joining a server means
 //! speaking the client↔server protocol, which is proprietary, encrypted, actively obfuscated and
-//! against the terms of service to reverse-engineer. That is stated plainly here and in the
-//! README instead of being pretended away with a stub.
+//! against the terms of service to reverse-engineer. That is stated plainly here, in the app's
+//! Help page and in the README instead of being pretended away with a stub.
 
 mod app;
-mod places;
+mod data;
+mod pages;
 mod terminal;
+mod theme;
+mod thumbs;
 mod view;
+mod widgets;
 
 use std::io::Write;
 
-use app::{App, Command, Screen};
+use app::{App, Command, Page};
 use terminal::Terminal;
 
 const HELP: &str = "\
@@ -34,23 +39,38 @@ RustBlox client — the Roblox client, rewritten in Rust
 Usage: rustblox-client [flags]
 
 Flags
-  --place <file>          open a .rbxlx/.rbxl straight away
-  --cookie <value>        .ROBLOSECURITY cookie (default: $ROBLOSECURITY)
-  --still                 print one frame and exit (used by CI and screenshots)
-  --columns <n>           width for --still (default: 100)
-  --rows <n>              height for --still (default: 32)
-  --screen <name>         which screen --still draws: home, places, games, account, help
-  --help                  this text
-  --version               the version
+  --place <file>       open a .rbxlx/.rbxl straight away
+  --cookie <value>     .ROBLOSECURITY cookie (default: $ROBLOSECURITY)
+  --still              print one frame and exit (used by CI and screenshots)
+  --page <name>        which page --still draws: home, discover, avatar, friends,
+                       profile, game, user, help, place (default: home, or place with --place)
+  --screen <name>      the same as --page (kept for older scripts)
+  --universe <id>      the experience a game page is about
+  --user <id>          the profile a user page is about
+  --fetch              in --still mode, wait for the network data (charts, icons, servers)
+  --columns <n>        width for --still (default: 100)
+  --rows <n>           height for --still (default: 32)
+  --offline            never touch the network
+  --help               this text
+  --version            the version
 
 Keys
-  ↑ ↓ ← →                 move, orbit the camera
-  Enter                   choose
-  + / -                   zoom
-  t / l                   toggle texture / shading
-  r                       reset the camera
-  q                       back, or quit from the home screen
+  ↑ ↓ ← →              move around a page, orbit the camera in a place
+  Enter                open the selected place, experience or friend
+  Tab                  next tab (Home, Discover, Avatar, Friends, Profile)
+  /                    search the places and the charts
+  r                    reload the charts
+  s                    reload a server list
+  + / -                zoom the place viewport
+  t / l                toggle the texture / the shading
+  c                    reset the camera
+  n                    next place in the viewport
+  Esc / q              back, or quit from Home
+  Ctrl-C               quit from anywhere
 ";
+
+/// How long `--still --fetch` waits for the background jobs.
+const FETCH_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(6);
 
 /// The parsed command line.
 struct Options {
@@ -59,7 +79,11 @@ struct Options {
     still: bool,
     columns: u32,
     rows: u32,
-    screen: String,
+    page: String,
+    universe: Option<u64>,
+    user: Option<u64>,
+    fetch: bool,
+    offline: bool,
 }
 
 fn main() {
@@ -98,7 +122,11 @@ fn parse(args: &[String]) -> Result<Option<Options>, String> {
         still: false,
         columns: 100,
         rows: 32,
-        screen: "home".to_string(),
+        page: String::new(),
+        universe: None,
+        user: None,
+        fetch: false,
+        offline: false,
     };
     let mut index = 0;
     while index < args.len() {
@@ -123,6 +151,8 @@ fn parse(args: &[String]) -> Result<Option<Options>, String> {
                 std::process::exit(0);
             }
             "--still" => options.still = true,
+            "--fetch" => options.fetch = true,
+            "--offline" => options.offline = true,
             "--place" => options.place = Some(value("--place")?),
             "--cookie" => options.cookie = Some(value("--cookie")?),
             "--columns" => {
@@ -135,7 +165,21 @@ fn parse(args: &[String]) -> Result<Option<Options>, String> {
                     .parse()
                     .map_err(|_| "--rows needs a number".to_string())?
             }
-            "--screen" => options.screen = value("--screen")?,
+            "--page" | "--screen" => options.page = value("--page")?,
+            "--universe" => {
+                options.universe = Some(
+                    value("--universe")?
+                        .parse()
+                        .map_err(|_| "--universe needs a number".to_string())?,
+                )
+            }
+            "--user" => {
+                options.user = Some(
+                    value("--user")?
+                        .parse()
+                        .map_err(|_| "--user needs a number".to_string())?,
+                )
+            }
             other => return Err(format!("unknown flag {:?}", other)),
         }
         index += 1;
@@ -145,7 +189,8 @@ fn parse(args: &[String]) -> Result<Option<Options>, String> {
 
 /// Builds the app for either mode, loading `--place` if one was given.
 fn build(options: &Options, columns: u32, rows: u32) -> App {
-    let mut app = App::new(options.cookie.clone(), columns, rows);
+    let cookie = if options.offline { None } else { options.cookie.clone() };
+    let mut app = App::new(cookie, columns, rows);
     if let Some(path) = &options.place {
         let name = path
             .rsplit('/')
@@ -155,58 +200,107 @@ fn build(options: &Options, columns: u32, rows: u32) -> App {
             .trim_end_matches(".rbxl")
             .to_string();
         app.push_place(name, path.clone());
-        app.selected = 0;
-        app.screen = Screen::Place;
-        app.open_selected();
+        app.open_place = 0;
     }
     app
 }
 
 /// `--still`: one frame as text, no raw mode, no event loop.
 fn run_still(options: &Options) -> rustblox_core::Result<()> {
-    let mut app = build(options, options.columns.max(40), options.rows.max(12));
-    app.screen = match options.screen.as_str() {
-        "places" => Screen::Places,
-        "games" => Screen::Games,
-        "account" => Screen::Account,
-        "help" => Screen::Help,
-        "home" => Screen::Home,
-        _ => {
-            if options.place.is_some() {
-                Screen::Place
-            } else {
-                Screen::Home
-            }
+    let columns = options.columns.max(40);
+    let rows = options.rows.max(12);
+    let mut app = build(options, columns, rows);
+
+    let page = if options.page.is_empty() {
+        if options.place.is_some() {
+            Page::Place
+        } else {
+            Page::Home
         }
+    } else {
+        page_from_name(&options.page).ok_or_else(|| {
+            rustblox_core::Error::new(format!(
+                "unknown page {:?} — try home, discover, avatar, friends, profile, game, user, help, place",
+                options.page
+            ))
+        })?
     };
-    if app.screen == Screen::Places {
-        // Load the selected place so the list shows real numbers.
-        let index = app.selected;
-        if let Some(place) = app.places.get_mut(index) {
-            place.ensure_loaded();
-        }
+    app.page = page;
+    app.return_page = if page.is_tab() { page } else { Page::Home };
+    if let Some(universe) = options.universe {
+        app.detail_universe = Some(universe);
     }
+    if let Some(user) = options.user {
+        app.detail_user = Some(user);
+    }
+
+    if options.fetch && !options.offline {
+        app.start_account_fetch();
+        app.start_games_fetch();
+        if app.page == Page::Game {
+            app.request_servers();
+        }
+        wait_for_jobs(&mut app);
+    }
+
     let text = view::frame(&mut app);
     print!("{}", text);
     println!("\x1b[0m");
     Ok(())
 }
 
+/// Maps a `--page` name to a page.
+fn page_from_name(name: &str) -> Option<Page> {
+    match name.trim().to_lowercase().as_str() {
+        "home" => Some(Page::Home),
+        "discover" | "games" | "charts" => Some(Page::Discover),
+        "avatar" => Some(Page::Avatar),
+        "friends" => Some(Page::Friends),
+        "profile" | "account" => Some(Page::Profile),
+        "game" | "experience" => Some(Page::Game),
+        "user" => Some(Page::User),
+        "help" | "keys" => Some(Page::Help),
+        "place" | "places" => Some(Page::Place),
+        _ => None,
+    }
+}
+
+/// Pumps the background jobs until they are all done or [`FETCH_TIMEOUT`] expires.
+fn wait_for_jobs(app: &mut App) {
+    let deadline = std::time::Instant::now() + FETCH_TIMEOUT;
+    loop {
+        app.poll();
+        let settled = !app.games_loading
+            && (app.account.is_some() || app.account_error.is_some())
+            && app.thumbs.pending() == 0
+            && !app.servers_loading;
+        if settled || std::time::Instant::now() >= deadline {
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(40));
+    }
+}
+
 /// The interactive client.
 fn run_interactive(options: &Options) -> rustblox_core::Result<()> {
     let (columns, rows) = terminal::size();
     let mut app = build(options, columns, rows);
-    app.start_account_fetch();
+    if !options.offline {
+        app.start_account_fetch();
+        app.start_games_fetch();
+    }
 
     let mut terminal = Terminal::attach()?;
+    terminal.set_read_timeout();
     if !terminal.is_raw() {
         app.status = "raw mode unavailable (no stty) — press Enter after each key".to_string();
     }
     let mut previous_size = (columns, rows);
+    let mut stdout = std::io::stdout();
 
     loop {
         let (columns, rows) = terminal::size();
-        if (columns, rows) != previous_size {
+        if (columns, rows) != previous_size && columns > 0 && rows > 0 {
             app.columns = columns;
             app.rows = rows;
             previous_size = (columns, rows);
@@ -217,16 +311,24 @@ fn run_interactive(options: &Options) -> rustblox_core::Result<()> {
         let text = view::frame(&mut app);
         app.frame_ms = started.elapsed().as_millis();
 
-        let mut stdout = std::io::stdout();
         stdout.write_all(text.as_bytes())?;
         stdout.write_all(b"\x1b[0m")?;
         stdout.flush()?;
 
-        let keys = terminal::read_keys()?;
+        let keys = if terminal.is_raw() {
+            terminal::read_keys_poll()?
+        } else {
+            terminal::read_keys()?
+        };
         for key in keys {
             match app.handle(key) {
                 Command::Quit => return finish(&mut terminal, &app),
-                Command::FetchGames => app.start_games_fetch(),
+                Command::Refresh => {
+                    app.start_games_fetch();
+                    if app.page == Page::Game {
+                        app.request_servers();
+                    }
+                }
                 Command::None => {}
             }
         }
@@ -264,19 +366,33 @@ mod tests {
             "a.rbxlx",
             "--cookie=abc",
             "--still",
+            "--fetch",
             "--columns",
             "120",
             "--rows=40",
-            "--screen",
+            "--page",
             "help",
+            "--universe",
+            "9",
+            "--user=7",
         ]);
         let options = parse(&args).unwrap().unwrap();
         assert_eq!(options.place.as_deref(), Some("a.rbxlx"));
         assert_eq!(options.cookie.as_deref(), Some("abc"));
         assert!(options.still);
+        assert!(options.fetch);
         assert_eq!(options.columns, 120);
         assert_eq!(options.rows, 40);
-        assert_eq!(options.screen, "help");
+        assert_eq!(options.page, "help");
+        assert_eq!(options.universe, Some(9));
+        assert_eq!(options.user, Some(7));
+        assert!(!options.offline);
+    }
+
+    #[test]
+    fn the_old_screen_flag_still_works() {
+        let options = parse(&strings(&["--screen", "discover"])).unwrap().unwrap();
+        assert_eq!(page_from_name(&options.page), Some(Page::Discover));
     }
 
     #[test]
@@ -285,6 +401,8 @@ mod tests {
         assert!(parse(&strings(&["--nope"])).is_err());
         assert!(parse(&strings(&["--columns"])).is_err());
         assert!(parse(&strings(&["--columns", "wide"])).is_err());
+        assert!(parse(&strings(&["--universe", "soon"])).is_err());
+        assert!(parse(&strings(&["--user"])).is_err());
     }
 
     #[test]
@@ -296,6 +414,26 @@ mod tests {
     }
 
     #[test]
+    fn every_page_name_maps_to_a_page() {
+        for name in [
+            "home",
+            "discover",
+            "avatar",
+            "friends",
+            "profile",
+            "game",
+            "user",
+            "help",
+            "place",
+            "Home",
+            " Discover ",
+        ] {
+            assert!(page_from_name(name).is_some(), "{} did not map", name);
+        }
+        assert_eq!(page_from_name("nope"), None);
+    }
+
+    #[test]
     fn a_still_frame_has_the_requested_size() {
         let options = Options {
             place: None,
@@ -303,11 +441,38 @@ mod tests {
             still: true,
             columns: 60,
             rows: 20,
-            screen: "home".to_string(),
+            page: "home".to_string(),
+            universe: None,
+            user: None,
+            fetch: false,
+            offline: true,
         };
         let mut app = build(&options, 60, 20);
+        app.page = page_from_name(&options.page).unwrap();
         let text = view::frame(&mut app);
         assert_eq!(text.trim_end_matches('\n').lines().count(), 20);
         assert!(text.contains("RustBlox"));
+        assert!(text.contains("Popular right now"));
+    }
+
+    #[test]
+    fn a_place_on_the_command_line_opens_into_the_viewport() {
+        let options = Options {
+            place: Some("examples/showcase.rbxlx".to_string()),
+            cookie: None,
+            still: true,
+            columns: 80,
+            rows: 24,
+            page: String::new(),
+            universe: None,
+            user: None,
+            fetch: false,
+            offline: true,
+        };
+        let app = build(&options, 80, 24);
+        assert_eq!(app.places.len(), 1);
+        assert!(app.places[0].scene().is_some(), "the example place should load");
+        let page = if options.page.is_empty() { Page::Place } else { Page::Home };
+        assert_eq!(page, Page::Place);
     }
 }

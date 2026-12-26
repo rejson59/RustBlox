@@ -1,0 +1,515 @@
+//! What the client shows: places found on disk and the objects the Web API returns.
+//!
+//! The home screen is the part of the Roblox client a player sees before joining anything —
+//! their account, their friends, the continue-playing shelf and the charts. RustBlox builds it
+//! from two sources: the place files on this machine, and the same public HTTPS endpoints the
+//! website uses. Nothing here touches the game protocol; that line is described in the README.
+
+use rustblox_api::{Client, Json, GAMES_API};
+use rustblox_core::Result;
+use rustblox_render::Scene;
+
+/// One place that can be opened.
+#[derive(Clone, Debug)]
+pub struct PlaceEntry {
+    /// What the shelves show.
+    pub name: String,
+    /// The file it comes from.
+    pub path: String,
+    scene: Option<Scene>,
+    error: Option<String>,
+}
+
+impl PlaceEntry {
+    /// A place that has not been loaded yet.
+    pub fn new(name: impl Into<String>, path: impl Into<String>) -> PlaceEntry {
+        PlaceEntry { name: name.into(), path: path.into(), scene: None, error: None }
+    }
+
+    /// Loads the file once; later calls are free.
+    pub fn ensure_loaded(&mut self) {
+        if self.scene.is_some() || self.error.is_some() {
+            return;
+        }
+        match rustblox_rbx::load(&self.path) {
+            Ok(tree) => self.scene = Some(Scene::from_instance(&tree)),
+            Err(error) => self.error = Some(error.to_string()),
+        }
+    }
+
+    /// The loaded scene, if it has been loaded.
+    pub fn scene(&self) -> Option<&Scene> {
+        self.scene.as_ref()
+    }
+
+    /// What went wrong while loading, if anything.
+    pub fn error(&self) -> Option<&str> {
+        self.error.as_deref()
+    }
+
+    /// How many parts the place has, once loaded.
+    pub fn part_count(&self) -> usize {
+        self.scene.as_ref().map(|scene| scene.part_count).unwrap_or(0)
+    }
+
+    /// How many triangles the place produces, once loaded.
+    pub fn triangle_count(&self) -> usize {
+        self.scene.as_ref().map(|scene| scene.triangle_count()).unwrap_or(0)
+    }
+
+    /// A one-line description for a row: parts, triangles and the shapes used.
+    pub fn summary(&self) -> String {
+        if let Some(error) = &self.error {
+            return format!("cannot open: {}", error);
+        }
+        match &self.scene {
+            Some(scene) => {
+                let shapes: Vec<String> = scene
+                    .shape_counts
+                    .iter()
+                    .map(|(shape, count)| format!("{}×{}", count, shape))
+                    .collect();
+                format!(
+                    "{} parts · {} triangles · {}",
+                    scene.part_count,
+                    scene.triangle_count(),
+                    if shapes.is_empty() { "empty".to_string() } else { shapes.join(", ") }
+                )
+            }
+            None => "loading…".to_string(),
+        }
+    }
+}
+
+/// Finds the places shipped with the repository and any `.rbxlx`/`.rbxl` next to the binary.
+pub fn discover() -> Vec<PlaceEntry> {
+    let mut paths: Vec<String> = Vec::new();
+    for directory in ["examples", "places", "."] {
+        collect(directory, 1, &mut paths);
+    }
+    paths.sort();
+    paths.dedup();
+
+    let mut places: Vec<PlaceEntry> = paths
+        .into_iter()
+        .map(|path| {
+            let name = path
+                .rsplit('/')
+                .next()
+                .unwrap_or(path.as_str())
+                .trim_end_matches(".rbxlx")
+                .trim_end_matches(".rbxl")
+                .to_string();
+            PlaceEntry::new(name, path)
+        })
+        .collect();
+    places.sort_by(|left, right| left.name.cmp(&right.name));
+    places
+}
+
+fn collect(directory: &str, depth: usize, out: &mut Vec<String>) {
+    let entries = match std::fs::read_dir(directory) {
+        Ok(entries) => entries,
+        Err(_) => return,
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            if depth > 0 {
+                if let Some(text) = path.to_str() {
+                    collect(text, depth - 1, out);
+                }
+            }
+            continue;
+        }
+        let extension = path.extension().and_then(|value| value.to_str()).unwrap_or("");
+        if extension == "rbxlx" || extension == "rbxl" {
+            if let Some(text) = path.to_str() {
+                out.push(text.trim_start_matches("./").to_string());
+            }
+        }
+    }
+}
+
+/// The signed-in account.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Account {
+    /// The user id.
+    pub id: u64,
+    /// The unique username.
+    pub name: String,
+    /// The display name.
+    pub display_name: String,
+    /// The "About me" text.
+    pub description: String,
+    /// Creation date, ISO-8601 as Roblox sends it.
+    pub created: String,
+    /// How many friends the account has.
+    pub friend_count: usize,
+}
+
+impl Account {
+    /// The display name, falling back to the username when Roblox has none.
+    pub fn display_name_or_name(&self) -> String {
+        if self.display_name.trim().is_empty() {
+            self.name.clone()
+        } else {
+            self.display_name.clone()
+        }
+    }
+
+    /// `DisplayName (@name)`, or `@name` when they are the same.
+    pub fn label(&self) -> String {
+        if self.display_name.is_empty() || self.display_name == self.name {
+            format!("@{}", self.name)
+        } else {
+            format!("{} (@{})", self.display_name, self.name)
+        }
+    }
+}
+
+/// One friend.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct FriendRow {
+    /// The user id.
+    pub id: u64,
+    /// The username.
+    pub name: String,
+    /// The display name.
+    pub display_name: String,
+}
+
+impl FriendRow {
+    /// `DisplayName (@name)`.
+    pub fn label(&self) -> String {
+        if self.display_name.is_empty() || self.display_name == self.name {
+            format!("@{}", self.name)
+        } else {
+            format!("{} (@{})", self.display_name, self.name)
+        }
+    }
+}
+
+/// A game card, i.e. one experience on the charts.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct GameRow {
+    /// The universe id, which every other API call wants.
+    pub universe_id: u64,
+    /// The name.
+    pub name: String,
+    /// The creator's name.
+    pub creator: String,
+    /// Players in it right now.
+    pub playing: i64,
+    /// Total visits.
+    pub visits: i64,
+    /// Players one server holds.
+    pub max_players: i64,
+    /// The genre, as the API spells it.
+    pub genre: String,
+    /// The description, when the endpoint returned one.
+    pub description: String,
+}
+
+impl GameRow {
+    /// A short subtitle for a card: players, genre.
+    pub fn subtitle(&self) -> String {
+        let mut parts = Vec::new();
+        if self.playing > 0 {
+            parts.push(format!("{} playing", crate::theme::count(self.playing)));
+        }
+        if !self.genre.is_empty() {
+            parts.push(self.genre.clone());
+        }
+        if parts.is_empty() {
+            parts.push("no live data".to_string());
+        }
+        parts.join(" · ")
+    }
+
+    /// Whether `query` (already lower-cased) matches the name, creator or genre.
+    pub fn matches(&self, query: &str) -> bool {
+        if query.is_empty() {
+            return true;
+        }
+        self.name.to_lowercase().contains(query)
+            || self.creator.to_lowercase().contains(query)
+            || self.genre.to_lowercase().contains(query)
+    }
+}
+
+/// One public server of a game.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ServerRow {
+    /// The job id.
+    pub id: String,
+    /// Players currently connected.
+    pub playing: i64,
+    /// How many players it holds.
+    pub max_players: i64,
+    /// Ping in milliseconds, when reported.
+    pub ping: i64,
+    /// The server's reported frame rate.
+    pub fps: f64,
+}
+
+/// A user's public profile.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct UserProfile {
+    /// The user id.
+    pub id: u64,
+    /// The username.
+    pub name: String,
+    /// The display name.
+    pub display_name: String,
+    /// The "About me" text.
+    pub description: String,
+    /// Creation date.
+    pub created: String,
+}
+
+impl UserProfile {
+    /// The display name, falling back to the username.
+    pub fn display_name_or_name(&self) -> String {
+        if self.display_name.trim().is_empty() {
+            self.name.clone()
+        } else {
+            self.display_name.clone()
+        }
+    }
+
+    /// `DisplayName (@name)`.
+    pub fn label(&self) -> String {
+        if self.display_name.is_empty() || self.display_name == self.name {
+            format!("@{}", self.name)
+        } else {
+            format!("{} (@{})", self.display_name, self.name)
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------------------
+// Web API
+// ---------------------------------------------------------------------------------------
+
+fn client(cookie: Option<&str>) -> Client {
+    let client = Client::new();
+    match cookie {
+        Some(cookie) => client.with_cookie(cookie.to_string()),
+        None => client,
+    }
+}
+
+/// The account a `.ROBLOSECURITY` cookie belongs to, plus its friends.
+///
+/// A friends failure does not fail the sign-in: the account is still useful without the list.
+pub fn fetch_account(cookie: &str) -> Result<(Account, Vec<FriendRow>)> {
+    let client = client(Some(cookie));
+    let user = client.authenticated_user()?;
+    let friends = client
+        .friends(user.id)
+        .map(|list| {
+            list.into_iter()
+                .map(|friend| FriendRow {
+                    id: friend.id,
+                    name: friend.name,
+                    display_name: friend.display_name,
+                })
+                .collect()
+        })
+        .unwrap_or_else(|_| Vec::new());
+    Ok((
+        Account {
+            id: user.id,
+            name: user.name,
+            display_name: user.display_name,
+            description: user.description,
+            created: user.created,
+            friend_count: friends.len(),
+        },
+        friends,
+    ))
+}
+
+/// A user's public profile.
+pub fn fetch_user(user_id: u64, cookie: Option<&str>) -> Result<UserProfile> {
+    let user = client(cookie).user(user_id)?;
+    Ok(UserProfile {
+        id: user.id,
+        name: user.name,
+        display_name: user.display_name,
+        description: user.description,
+        created: user.created,
+    })
+}
+
+/// Popular experiences, as the website's front page lists them.
+///
+/// `games.roblox.com/v1/games/list` is the endpoint the site itself uses; when it answers with
+/// nothing useful the client says so instead of pretending.
+pub fn fetch_popular_games(cookie: Option<&str>) -> Result<Vec<GameRow>> {
+    let url = format!("{}/v1/games/list?model.maxRows=24&model.sortToken=", GAMES_API);
+    let json = client(cookie).get_json(url)?;
+    Ok(parse_game_list(&json))
+}
+
+/// Reads `/v1/games/list` and `/v1/games`, which are shaped slightly differently.
+pub fn parse_game_list(json: &Json) -> Vec<GameRow> {
+    let items = match json.get("games").and_then(Json::as_array) {
+        Some(items) => items,
+        None => match json.get("data").and_then(Json::as_array) {
+            Some(items) => items,
+            None => return Vec::new(),
+        },
+    };
+    let mut rows = Vec::new();
+    for item in items {
+        let creator = item
+            .get("creator")
+            .and_then(|creator| creator.string_at("name"))
+            .or_else(|| item.string_at("creatorName"))
+            .unwrap_or_default()
+            .to_string();
+        rows.push(GameRow {
+            universe_id: item
+                .i64_at("universeId")
+                .or_else(|| item.i64_at("id"))
+                .unwrap_or(0)
+                .max(0) as u64,
+            name: item.string_at("name").unwrap_or_default().to_string(),
+            creator,
+            playing: item
+                .i64_at("playerCount")
+                .or_else(|| item.i64_at("playing"))
+                .unwrap_or(0),
+            visits: item.i64_at("visits").unwrap_or(0),
+            max_players: item
+                .i64_at("maxPlayers")
+                .or_else(|| item.i64_at("maxPlayersPerServer"))
+                .unwrap_or(0),
+            genre: item.string_at("genre").unwrap_or_default().to_string(),
+            description: item.string_at("description").unwrap_or_default().to_string(),
+        });
+    }
+    rows.retain(|row| !row.name.is_empty() && row.universe_id != 0);
+    rows
+}
+
+/// Game details for a set of universes (`games.roblox.com/v1/games`).
+pub fn fetch_games(universe_ids: &[u64], cookie: Option<&str>) -> Result<Vec<GameRow>> {
+    let games = client(cookie).games(universe_ids)?;
+    Ok(games
+        .into_iter()
+        .map(|game| GameRow {
+            universe_id: game.universe_id,
+            name: game.name,
+            creator: game.creator_name,
+            playing: game.playing,
+            visits: game.visits,
+            max_players: game.max_players,
+            genre: game.genre,
+            description: game.description,
+        })
+        .collect())
+}
+
+/// The public servers of a universe.
+pub fn fetch_servers(universe_id: u64, cookie: Option<&str>) -> Result<Vec<ServerRow>> {
+    let servers = client(cookie).public_servers(universe_id)?;
+    Ok(servers
+        .into_iter()
+        .map(|server| ServerRow {
+            id: server.id,
+            playing: server.playing,
+            max_players: server.max_players,
+            ping: server.ping,
+            fps: server.fps,
+        })
+        .collect())
+}
+
+/// A PNG for a game icon, ready to decode.
+pub fn fetch_game_icon(universe_id: u64, size: &str, cookie: Option<&str>) -> Result<Vec<u8>> {
+    client(cookie).game_icon_png(universe_id, size)
+}
+
+/// A PNG for a user's headshot, ready to decode.
+pub fn fetch_user_icon(user_id: u64, size: &str, cookie: Option<&str>) -> Result<Vec<u8>> {
+    client(cookie).avatar_headshot_png(user_id, size)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_place_reports_an_error_instead_of_panicking() {
+        let mut place = PlaceEntry::new("missing", "definitely-not-a-file.rbxlx");
+        place.ensure_loaded();
+        assert!(place.scene().is_none());
+        assert!(place.error().is_some());
+        assert!(place.summary().starts_with("cannot open: "));
+        assert_eq!(place.part_count(), 0);
+    }
+
+    #[test]
+    fn parses_the_site_game_list_shape() {
+        let json = rustblox_api::json::parse(
+            r#"{"games":[{"name":"Island","universeId":42,"playerCount":900,"creator":{"name":"Someone"},
+                        "genre":"Adventure","visits":1200},
+                        {"name":"Racing","id":7,"playing":12,"creatorName":"Another","maxPlayersPerServer":30}]}"#,
+        )
+        .unwrap();
+        let rows = parse_game_list(&json);
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0].name, "Island");
+        assert_eq!(rows[0].creator, "Someone");
+        assert_eq!(rows[0].playing, 900);
+        assert_eq!(rows[0].universe_id, 42);
+        assert_eq!(rows[0].visits, 1200);
+        assert_eq!(rows[0].genre, "Adventure");
+        assert_eq!(rows[1].universe_id, 7);
+        assert_eq!(rows[1].max_players, 30);
+        assert_eq!(rows[1].playing, 12);
+    }
+
+    #[test]
+    fn games_without_a_name_or_universe_are_dropped() {
+        let json = rustblox_api::json::parse(
+            r#"{"games":[{"name":"","universeId":1},{"name":"NoId"},{"name":"Good","universeId":3}]}"#,
+        )
+        .unwrap();
+        let rows = parse_game_list(&json);
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].name, "Good");
+    }
+
+    #[test]
+    fn an_unrecognised_response_is_an_empty_list() {
+        let json = rustblox_api::json::parse(r#"{"errors":[{"message":"nope"}]}"#).unwrap();
+        assert!(parse_game_list(&json).is_empty());
+    }
+
+    #[test]
+    fn search_matches_name_creator_and_genre() {
+        let game = GameRow {
+            name: "Tower of Hell".to_string(),
+            creator: "YXCeptional".to_string(),
+            genre: "Obby".to_string(),
+            ..GameRow::default()
+        };
+        assert!(game.matches(""));
+        assert!(game.matches("tower"));
+        assert!(game.matches("yxce"));
+        assert!(game.matches("obby"));
+        assert!(!game.matches("racing"));
+    }
+
+    #[test]
+    fn card_subtitles_degrade_gracefully() {
+        let game = GameRow::default();
+        assert_eq!(game.subtitle(), "no live data");
+        let game = GameRow { playing: 1500, genre: "Obby".to_string(), ..GameRow::default() };
+        assert_eq!(game.subtitle(), "1.5K playing · Obby");
+    }
+}

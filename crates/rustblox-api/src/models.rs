@@ -63,6 +63,8 @@ pub struct Game {
     pub max_players: i64,
     /// Genre/type, as a display string.
     pub genre: String,
+    /// The description the creator wrote, as plain text.
+    pub description: String,
     /// Last update timestamp.
     pub updated: String,
 }
@@ -86,6 +88,7 @@ impl Game {
             visits: json.i64_at("visits").unwrap_or(0),
             max_players: json.i64_at("maxPlayers").unwrap_or(0),
             genre: json.string_at("genre").unwrap_or_default().to_string(),
+            description: json.string_at("description").unwrap_or_default().to_string(),
             updated: json.string_at("updated").unwrap_or_default().to_string(),
         })
     }

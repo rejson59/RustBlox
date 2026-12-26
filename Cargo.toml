@@ -11,7 +11,7 @@ members = [
 ]
 
 [workspace.package]
-version = "0.2.0"
+version = "0.3.0"
 edition = "2021"
 rust-version = "1.72"
 license = "MIT"
@@ -20,11 +20,11 @@ repository = "https://github.com/rejson59/RustBlox"
 homepage = "https://github.com/rejson59/RustBlox"
 
 [workspace.dependencies]
-rustblox-core = { path = "crates/rustblox-core", version = "0.2.0" }
-rustblox-codec = { path = "crates/rustblox-codec", version = "0.2.0" }
-rustblox-rbx = { path = "crates/rustblox-rbx", version = "0.2.0" }
-rustblox-render = { path = "crates/rustblox-render", version = "0.2.0" }
-rustblox-api = { path = "crates/rustblox-api", version = "0.2.0" }
+rustblox-core = { path = "crates/rustblox-core", version = "0.3.0" }
+rustblox-codec = { path = "crates/rustblox-codec", version = "0.3.0" }
+rustblox-rbx = { path = "crates/rustblox-rbx", version = "0.3.0" }
+rustblox-render = { path = "crates/rustblox-render", version = "0.3.0" }
+rustblox-api = { path = "crates/rustblox-api", version = "0.3.0" }
 
 [profile.release]
 lto = "thin"

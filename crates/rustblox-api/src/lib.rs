@@ -160,6 +160,18 @@ impl Client {
         self.send_json(HttpRequest::get(url))
     }
 
+    /// `GET` a URL and return the body untouched.
+    ///
+    /// Thumbnails are PNG files, so the body cannot go through the JSON path. The bytes are
+    /// handed straight to `rustblox_codec::decode_png` by the caller.
+    pub fn get_bytes(&self, url: impl Into<String>) -> Result<Vec<u8>> {
+        let response = self.send(HttpRequest::get(url))?;
+        if response.body.is_empty() {
+            return Err(Error::new("the response body was empty"));
+        }
+        Ok(response.body)
+    }
+
     // -----------------------------------------------------------------------------------
     // Web API
     // -----------------------------------------------------------------------------------
@@ -270,6 +282,36 @@ impl Client {
         } else {
             Err(Error::new(format!("thumbnail state is {:?}", thumbnail.state)))
         }
+    }
+
+    /// The icon of a universe. `size` is e.g. `"150x150"` or `"512x512"`.
+    pub fn game_icon_url(&self, universe_id: u64, size: &str) -> Result<String> {
+        let json = self.get_json(format!(
+            "{}/v1/games/icons?universeIds={}&size={}&format=Png&isCircular=false",
+            THUMBNAILS_API, universe_id, size
+        ))?;
+        let entry = json
+            .get("data")
+            .and_then(|data| data.at(0))
+            .ok_or_else(|| Error::new("no icon in the response"))?;
+        let thumbnail = Thumbnail::from_json(entry)?;
+        if thumbnail.is_completed() {
+            Ok(thumbnail.image_url)
+        } else {
+            Err(Error::new(format!("icon state is {:?}", thumbnail.state)))
+        }
+    }
+
+    /// The icon of a universe as PNG bytes.
+    pub fn game_icon_png(&self, universe_id: u64, size: &str) -> Result<Vec<u8>> {
+        let url = self.game_icon_url(universe_id, size)?;
+        self.get_bytes(url)
+    }
+
+    /// A user's headshot as PNG bytes.
+    pub fn avatar_headshot_png(&self, user_id: u64, size: &str) -> Result<Vec<u8>> {
+        let url = self.avatar_headshot_url(user_id, size)?;
+        self.get_bytes(url)
     }
 
     // -----------------------------------------------------------------------------------

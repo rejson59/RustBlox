@@ -123,11 +123,64 @@ $ cargo run --release -p rustblox-client
 $ cargo run --release -p rustblox-client -- --place examples/showcase.rbxlx
 ```
 
-…and the same client, one frame of it, as plain text (`--still` is what CI checks):
+…and the same client, one frame of it, as plain text (`--still` is what CI checks — no TTY, no
+raw mode, no event loop, and with `--offline` no network either):
 
 ```console
-$ cargo run --release -p rustblox-client -- --still --screen help --columns 72 --rows 20
+$ cargo run --release -p rustblox-client -- --still --page help --columns 72 --rows 20
 ```
+
+### The home page
+
+Start the client and you land where the official client starts: what you played last, what is
+popular right now, and who of your friends is around.
+
+```text
+ ▐ RustBlox  Home   Discover   Avatar   Friends   Profile        @yourname · 87 friends
+
+ Welcome back, Your Name · 87 friends
+
+ Continue ──────────────────────────────────────── 2 on this machine
+  ▸ baseplate          12 parts · 60 triangles · examples/baseplate.rbxlx
+    showcase           21 parts · 506 triangles · examples/showcase.rbxlx
+
+ Popular right now ───────────────────────────── 24 experiences
+  ╭────────────────────╮╭────────────────────╮╭────────────────────╮
+  │▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀││▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀││▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀│
+  │   the real icon,   ││                    ││                    │
+  │   decoded from a   ││        …           ││        …           │
+  │   PNG and painted  ││                    ││                    │
+  │   as half blocks   ││                    ││                    │
+  │ Island             ││ Racing             ││ Tycoon             │
+  │ 12.4K playing      ││ 8.1K playing       ││ 6.7K playing       │
+  ╰────────────────────╯╰────────────────────╯╰────────────────────╯
+
+ Friends online ─────────────────────────────────────────────── 87 total
+    Alice (@alice) · Bob (@bob) · Carol (@carol) · …
+```
+
+| Tab | What it shows | Where the data comes from |
+|---|---|---|
+| **Home** | continue playing, the charts, friends | the local place files, `games.roblox.com`, `friends.roblox.com` |
+| **Discover** | the charts as a card grid, filtered with `/` | `games.roblox.com/v1/games/list` |
+| **Avatar** | your avatar headshot, name, join date, about text | `thumbnails.roblox.com/v1/users/avatar-headshot` |
+| **Friends** | your friends, with their headshots | `friends.roblox.com/v1/users/{id}/friends` |
+| **Profile** | account facts and the places on this machine | the cookie, the filesystem |
+| **Experience** (`Enter` on a card) | icon, creator, visits, genre, description, and the public servers with their capacity and ping | `games.roblox.com/v1/games`, `…/servers/Public` |
+| **Player** (`Enter` on a friend) | their profile | `users.roblox.com/v1/users/{id}` |
+| **Help** (`?`) | every key, and what is real and what is not | — |
+| **Place** (`Enter` on a place, or `--place`) | the live 3D viewport | the place file, `rustblox-render` |
+
+The images are real: the client asks `thumbnails.roblox.com` for a 150×150 PNG, decodes it with
+`rustblox-codec`'s own PNG decoder — no `image` crate — and paints it in `▀` half blocks, two
+pixels per character cell. Until one arrives a deterministic placeholder derived from the id is
+drawn, so a card is never half-empty. Every page is laid out to exactly the terminal width and
+every frame to exactly its height, which is what lets `--still` be checked in CI.
+
+Signing in is optional: without a cookie the Home page still opens your places and the charts, and
+the Avatar and Friends tabs explain how to sign in instead of showing an empty box. Each page
+states what it cannot do — the Experience page says in so many words that joining one of the
+listed servers needs the game protocol, and offers the local place viewport instead.
 
 ## Quick start
 
@@ -140,7 +193,7 @@ cargo build --release            # stable Rust 1.72+, nothing else needed
 The client needs a terminal; the CLI needs nothing:
 
 ```bash
-./target/release/rustblox-client                    # the app: places, viewport, account
+./target/release/rustblox-client                    # the app: home page, tabs, viewport
 ./target/release/rustblox-client --place examples/baseplate.rbxlx
 
 ./target/release/rustblox info    examples/baseplate.rbxlx
@@ -185,8 +238,8 @@ Rendering is plain CPU work with no GPU, no display and no Roblox installation:
 | Textures | object-space UVs, planar per-face mapping, bilinear wrapping, `StudsPerTile` |
 | Renderer | z-buffered software rasteriser, near-plane clipping, flat + lambert shading, sky gradient |
 | Output | PNG (own encoder), Wavefront OBJ with `vt`, 24-bit ANSI in the terminal |
-| Client | home menu, place browser, live viewport (orbit/zoom/shading/texture), account screen, help |
-| Web API | authenticated user, user by id/name, friends, games, public servers, thumbnails |
+| Client | tabbed home page (Home, Discover, Avatar, Friends, Profile), chart cards with real icons, avatars and headshots decoded from PNG, experience pages with server lists, live viewport (orbit/zoom/shading/texture), help |
+| Web API | authenticated user, user by id/name, friends, games (list + details), public servers, avatar headshots and game icons |
 | Open Cloud | DataStore reads, Messaging Service publishes |
 | Dependencies | **zero** — no build scripts, no `unsafe` |
 | Not implemented | meshes, terrain, physics, Luau execution, live sessions |
@@ -202,7 +255,7 @@ Six crates, one direction of dependency:
 | [`rustblox-rbx`](crates/rustblox-rbx) | XML place/model reader + writer, binary `.rbxl`/`.rbxm` reader + writer |
 | [`rustblox-render`](crates/rustblox-render) | shape tessellation, textures, the rasteriser, PNG/OBJ/ANSI output |
 | [`rustblox-api`](crates/rustblox-api) | JSON parser, HTTP transport, Web API and Open Cloud endpoints |
-| [`rustblox-client`](crates/rustblox-client) | the application: screens, camera, terminal, event loop |
+| [`rustblox-client`](crates/rustblox-client) | the application: the home page and its tabs, the thumbnail cache, the camera, the terminal, the event loop |
 | [`rustblox-cli`](crates/rustblox-cli) | the `rustblox` batch tool |
 
 ```
@@ -227,7 +280,7 @@ wrote /tmp/x.png (1920x1080, 506 triangles from 21 parts, camera at (34.15, 46.0
 ```
 
 The client keeps its own frame budget: it renders the viewport at twice the character-column
-count and reports `ms/frame` on the home screen. Because everything is `std`-only and
+count and reports `ms/frame` in the top bar and on the Help page. Because everything is `std`-only and
 deterministic, the same input produces byte-identical output on every platform, which is what
 makes the PNG and OBJ writers testable against golden files.
 
@@ -275,6 +328,11 @@ keys, no `RobloxPlayerBeta.exe`.
 properly and the project is more useful (auditable, offline-buildable) without them. The JSON
 parser is 450 lines, the PNG codec 450, and both are tested against real data.
 
+**So the home page is real?** Yes — the charts, the icons, the avatars, the friends list and the
+server lists are the same HTTPS endpoints the website calls, and the images are decoded and drawn
+by this code. What is missing is the last step: pressing *Join* in the real client drops you into a
+server, which is the protocol RustBlox does not speak.
+
 **Why are meshes drawn as boxes?** Because a `MeshPart`'s geometry is a separate asset on
 Roblox's CDN, not in the place file. Downloading and decoding it (`assetdelivery.roblox.com`) is
 the next big visual win and is on the roadmap.
@@ -286,6 +344,11 @@ wszystko, co da się zrobić uczciwie: czyta i zapisuje pliki place/modeli (`.rb
 `.rbxl`, `.rbxm`), buduje drzewo instancji, wyświetla scenę w prawdziwym 3D (bloki, kule,
 walce, kliny) z teksturami, w interaktywnej aplikacji terminalowej (`rustblox-client`), a do tego
 korzysta z publicznego Web API i Open Cloud. Zero zależności i zero `unsafe`.
+
+Klient ma prawdziwą stronę główną z zakładkami — **Home** (ostatnio grane, popularne, znajomi),
+**Discover** (kafelki gier z prawdziwymi ikonami), **Avatar**, **Friends** i **Profile** — plus
+strony doświadczenia (z listą serwerów), gracza i pomocy. Ikony i awatary to prawdziwe PNG-i z
+`thumbnails.roblox.com`, dekodowane własnym dekoderem i rysowane półblokami w terminalu.
 
 Czego **nie** zrobi i dlaczego: dołączenie do gry wymaga protokołu klient–serwer, który jest
 zamknięty, zaszyfrowany, zmieniany co wersję i którego reverse-engineering jest niezgodny z ToS.

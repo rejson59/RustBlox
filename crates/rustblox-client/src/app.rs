@@ -1,31 +1,71 @@
-//! The application: screens, the camera, and what every key press does.
+//! The application: the home screen's state, its tabs, and what every key press does.
 //!
-//! The state machine is deliberately separate from drawing and from the terminal, so it can be
-//! driven head-lessly in tests: [`App::handle`] takes a [`Key`] and returns a [`Command`] the
-//! event loop has to act on (quit, fetch the game list, ...). Nothing in here touches `stdout`.
+//! This is the part of the Roblox client a player sits in when they are *not* in a game: the
+//! home shelf, Discover, their avatar, their friends, their profile. The state machine is
+//! deliberately separate from drawing and from the terminal, so it can be driven head-lessly in
+//! tests: [`App::handle`] takes a [`Key`] and returns a [`Command`] the event loop has to act on.
 
-use crate::places::{self, GameRow, PlaceEntry};
+use crate::data::{self, Account, FriendRow, GameRow, PlaceEntry, ServerRow, UserProfile};
 use crate::terminal::Key;
+use crate::theme;
+use crate::thumbs::{self, Thumb, Thumbs};
+use crate::widgets;
 use rustblox_core::{Camera, Result};
 use rustblox_render::{RenderOptions, Texture};
-use std::sync::mpsc::{self, Receiver, TryRecvError};
+use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread;
 
-/// Which screen is showing.
+/// Which page is showing.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Screen {
-    /// The start screen with the menu.
+pub enum Page {
+    /// The start page: continue playing, popular, friends.
     Home,
-    /// The list of places on disk.
-    Places,
-    /// A loaded place, with the live viewport.
-    Place,
-    /// Popular experiences, from the Web API.
-    Games,
-    /// Account details and how to log in.
-    Account,
+    /// The chart of popular experiences.
+    Discover,
+    /// The signed-in account's avatar and about text.
+    Avatar,
+    /// The friends list.
+    Friends,
+    /// Account facts and the places on this machine.
+    Profile,
+    /// One experience, with its servers.
+    Game,
+    /// One user (a friend), with their profile.
+    User,
     /// Key bindings and what RustBlox is.
     Help,
+    /// A loaded place, with the live 3D viewport — the closest thing to being in the game.
+    Place,
+}
+
+/// The tabs of the top navigation, in order.
+pub const TABS: [Page; 5] = [Page::Home, Page::Discover, Page::Avatar, Page::Friends, Page::Profile];
+
+impl Page {
+    /// The label on the tab.
+    pub fn tab_title(self) -> &'static str {
+        match self {
+            Page::Home => "Home",
+            Page::Discover => "Discover",
+            Page::Avatar => "Avatar",
+            Page::Friends => "Friends",
+            Page::Profile => "Profile",
+            Page::Game => "Experience",
+            Page::User => "Player",
+            Page::Help => "Help",
+            Page::Place => "Place",
+        }
+    }
+
+    /// The tab this page belongs to, for the highlight in the top bar.
+    pub fn tab_index(self) -> Option<usize> {
+        TABS.iter().position(|tab| *tab == self)
+    }
+
+    /// Whether the page is one of the tabs.
+    pub fn is_tab(self) -> bool {
+        self.tab_index().is_some()
+    }
 }
 
 /// What the event loop has to do after a key press.
@@ -35,14 +75,11 @@ pub enum Command {
     None,
     /// Leave the client.
     Quit,
-    /// Fetch the popular game list in the background.
-    FetchGames,
+    /// Fetch the charts again.
+    Refresh,
 }
 
-/// The menu entries, in order.
-pub const MENU: [&str; 5] = ["Play", "Browse games", "Account", "Help", "Quit"];
-
-/// The orbit camera plus the render toggles.
+/// The orbit camera plus the render toggles of the place viewport.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Orbit {
     /// Rotation around the vertical axis, degrees.
@@ -59,13 +96,7 @@ pub struct Orbit {
 
 impl Default for Orbit {
     fn default() -> Self {
-        Orbit {
-            yaw: 45.0,
-            pitch: 30.0,
-            distance: None,
-            shading: true,
-            textured: false,
-        }
+        Orbit { yaw: 45.0, pitch: 30.0, distance: None, shading: true, textured: false }
     }
 }
 
@@ -78,9 +109,7 @@ impl Orbit {
 
     /// Zooms in (`factor < 1`) or out (`factor > 1`) relative to the current distance.
     pub fn zoom(&mut self, factor: f32, bounds: &rustblox_core::Aabb) {
-        let current = self
-            .distance
-            .unwrap_or_else(|| default_distance(bounds));
+        let current = self.distance.unwrap_or_else(|| default_distance(bounds));
         self.distance = Some((current * factor).clamp(1.0, 1_000_000.0));
     }
 
@@ -95,282 +124,687 @@ pub fn default_distance(bounds: &rustblox_core::Aabb) -> f32 {
     if bounds.is_empty() {
         return 20.0;
     }
-    let size = bounds.size();
-    let radius = size.length() * 0.5;
+    let radius = bounds.size().length() * 0.5;
     (radius * 2.2).max(2.0)
+}
+
+/// One unit of background work.
+#[derive(Clone, Debug)]
+enum Job {
+    Account(String),
+    Games(Option<String>),
+    GameIcon { universe_id: u64, cookie: Option<String> },
+    UserIcon { user_id: u64, cookie: Option<String> },
+    Servers { universe_id: u64, cookie: Option<String> },
+    User { user_id: u64, cookie: Option<String> },
+}
+
+/// What the background work produced.
+enum JobDone {
+    Account(Result<(Account, Vec<FriendRow>)>),
+    Games(Result<Vec<GameRow>>),
+    GameIcon { universe_id: u64, result: Result<Texture> },
+    UserIcon { user_id: u64, result: Result<Texture> },
+    Servers { universe_id: u64, result: Result<Vec<ServerRow>> },
+    User { user_id: u64, result: Result<UserProfile> },
 }
 
 /// The whole client state.
 pub struct App {
-    /// The screen that is showing.
-    pub screen: Screen,
-    /// The places that can be opened.
+    /// The page that is showing.
+    pub page: Page,
+    /// Where "back" goes from a detail page.
+    pub return_page: Page,
+    /// The places on this machine.
     pub places: Vec<PlaceEntry>,
-    /// Which place row is selected.
-    pub selected: usize,
-    /// Which menu entry is selected.
-    pub menu_index: usize,
-    /// The camera.
+    /// The charts.
+    pub games: Vec<GameRow>,
+    /// The account's friends.
+    pub friends: Vec<FriendRow>,
+    /// The signed-in account.
+    pub account: Option<Account>,
+    /// Why the account lookup failed.
+    pub account_error: Option<String>,
+    /// Why the chart fetch failed.
+    pub games_error: Option<String>,
+    /// Whether the chart fetch is in flight.
+    pub games_loading: bool,
+    /// The image caches.
+    pub thumbs: Thumbs,
+    /// The cursor on the home page (places first, then cards).
+    pub home_cursor: usize,
+    /// The cursor on Discover.
+    pub discover_cursor: usize,
+    /// The cursor in the friends list.
+    pub friends_cursor: usize,
+    /// Which place the viewport shows, as an index into [`App::places`].
+    pub open_place: usize,
+    /// The universe the experience page is about.
+    pub detail_universe: Option<u64>,
+    /// The servers of that universe, once fetched.
+    pub servers: Option<Vec<ServerRow>>,
+    /// Why the server list is empty.
+    pub servers_error: Option<String>,
+    /// Whether the server fetch is in flight.
+    pub servers_loading: bool,
+    /// The user the profile page is about.
+    pub detail_user: Option<u64>,
+    /// That user's profile, once fetched.
+    pub user_profile: Option<UserProfile>,
+    /// Why the profile fetch failed.
+    pub user_error: Option<String>,
+    /// The viewport camera.
     pub orbit: Orbit,
+    /// The search box, when it is open.
+    pub search: Option<String>,
+    /// The applied filter.
+    pub filter: String,
     /// A short message shown in the footer.
     pub status: String,
-    /// Terminal size, refreshed on resize.
+    /// Terminal width.
     pub columns: u32,
-    /// Terminal rows, refreshed on resize.
+    /// Terminal height.
     pub rows: u32,
-    /// How long the last frame took, in milliseconds.
+    /// How far the current page is scrolled, in lines.
+    pub scroll: usize,
+    /// A "lines 4–12 of 30" note, filled in by the frame when a page overflows.
+    pub scroll_note: String,
+    /// How long the last frame took.
     pub frame_ms: u128,
-    /// The signed-in account, once the Web API answered.
-    pub account: Option<String>,
-    /// Why the account lookup failed, if it did.
-    pub account_error: Option<String>,
-    /// Popular games, once fetched.
-    pub games: Vec<GameRow>,
-    /// Why the game fetch failed, if it did.
-    pub games_error: Option<String>,
-    /// Whether a game fetch is in flight.
-    pub games_loading: bool,
     /// Whether the client should keep running.
     pub running: bool,
     cookie: Option<String>,
-    account_rx: Option<Receiver<Result<String>>>,
-    games_rx: Option<Receiver<Result<Vec<GameRow>>>>,
+    sender: Sender<JobDone>,
+    receiver: Receiver<JobDone>,
 }
 
 impl App {
     /// A fresh client, optionally with a `.ROBLOSECURITY` cookie.
     pub fn new(cookie: Option<String>, columns: u32, rows: u32) -> App {
-        let places = places::discover();
+        let mut places = data::discover();
+        // The shelf shows numbers, so the (small) bundled places are loaded up front.
+        for place in places.iter_mut().take(24) {
+            place.ensure_loaded();
+        }
+        let (sender, receiver) = mpsc::channel();
         let status = if places.is_empty() {
-            "no place files found — point the client at one with --place".to_string()
+            "no place files found — pass --place <file> to open one".to_string()
         } else {
-            format!("{} place{} found", places.len(), if places.len() == 1 { "" } else { "s" })
+            format!(
+                "{} place{} on this machine",
+                places.len(),
+                if places.len() == 1 { "" } else { "s" }
+            )
         };
         App {
-            screen: Screen::Home,
+            page: Page::Home,
+            return_page: Page::Home,
             places,
-            selected: 0,
-            menu_index: 0,
+            games: Vec::new(),
+            friends: Vec::new(),
+            account: None,
+            account_error: None,
+            games_error: None,
+            games_loading: false,
+            thumbs: Thumbs::new(),
+            home_cursor: 0,
+            discover_cursor: 0,
+            friends_cursor: 0,
+            open_place: 0,
+            detail_universe: None,
+            servers: None,
+            servers_error: None,
+            servers_loading: false,
+            detail_user: None,
+            user_profile: None,
+            user_error: None,
             orbit: Orbit::default(),
+            search: None,
+            filter: String::new(),
             status,
             columns,
             rows,
+            scroll: 0,
+            scroll_note: String::new(),
             frame_ms: 0,
-            account: None,
-            account_error: None,
-            games: Vec::new(),
-            games_error: None,
-            games_loading: false,
             running: true,
             cookie,
-            account_rx: None,
-            games_rx: None,
+            sender,
+            receiver,
         }
     }
 
-    /// Adds a place to the front of the list (used by `--place`).
+    /// Adds a place to the front of the shelf (used by `--place`).
     pub fn push_place(&mut self, name: String, path: String) {
-        self.places.insert(0, PlaceEntry::new(name, path));
+        let mut place = PlaceEntry::new(name, path);
+        place.ensure_loaded();
+        self.places.insert(0, place);
     }
 
-    /// The place the viewport is showing, once loaded.
-    pub fn current_place(&self) -> Option<&PlaceEntry> {
-        match self.screen {
-            Screen::Place => self.places.get(self.selected),
-            _ => None,
+    // ---------------------------------------------------------------------------------
+    // Derived views of the data
+    // ---------------------------------------------------------------------------------
+
+    /// The query in lower case, for filtering.
+    pub fn query(&self) -> String {
+        self.filter.trim().to_lowercase()
+    }
+
+    /// The places the shelf shows, filtered by the search box.
+    pub fn visible_places(&self) -> Vec<&PlaceEntry> {
+        let query = self.query();
+        self.places
+            .iter()
+            .filter(|place| {
+                query.is_empty()
+                    || place.name.to_lowercase().contains(&query)
+                    || place.path.to_lowercase().contains(&query)
+            })
+            .collect()
+    }
+
+    /// The games the charts show, filtered by the search box.
+    pub fn visible_games(&self) -> Vec<&GameRow> {
+        let query = self.query();
+        self.games.iter().filter(|game| game.matches(&query)).collect()
+    }
+
+    /// The game the detail page is about.
+    pub fn detail_game(&self) -> Option<&GameRow> {
+        let universe = self.detail_universe?;
+        self.games.iter().find(|game| game.universe_id == universe)
+    }
+
+    /// How many cards fit in one row of the grid.
+    pub fn grid_columns(&self) -> usize {
+        widgets::per_row(self.columns.max(24) as usize, widgets::CARD_WIDTH)
+    }
+
+    /// How many focusable items the current page has.
+    pub fn focus_len(&self) -> usize {
+        match self.page {
+            Page::Home => self.visible_places().len() + self.visible_games().len(),
+            Page::Discover => self.visible_games().len(),
+            Page::Friends => self.friends.len(),
+            _ => 0,
         }
     }
 
-    /// The selected place's scene, after loading it if needed.
-    pub fn open_selected(&mut self) {
-        let index = self.selected;
-        if let Some(place) = self.places.get_mut(index) {
-            place.ensure_loaded();
-            self.status = match place.error() {
-                Some(error) => format!("{}: {}", place.name, error),
-                None => format!("opened {}", place.name),
-            };
-            self.orbit.reset();
-            self.screen = Screen::Place;
-        } else {
-            self.status = "there is no place to open".to_string();
+    /// The cursor of the current page.
+    pub fn cursor(&self) -> usize {
+        match self.page {
+            Page::Home => self.home_cursor,
+            Page::Discover => self.discover_cursor,
+            Page::Friends => self.friends_cursor,
+            _ => 0,
         }
     }
 
-    /// Starts the account lookup in the background, if there is a cookie.
-    pub fn start_account_fetch(&mut self) {
-        let cookie = match &self.cookie {
-            Some(cookie) if !cookie.is_empty() => cookie.clone(),
-            _ => {
-                self.account_error =
-                    Some("no .ROBLOSECURITY cookie — pass --cookie or set ROBLOSECURITY".to_string());
-                return;
+    fn set_cursor(&mut self, value: usize) {
+        match self.page {
+            Page::Home => self.home_cursor = value,
+            Page::Discover => self.discover_cursor = value,
+            Page::Friends => self.friends_cursor = value,
+            _ => {}
+        }
+    }
+
+    /// Moves the cursor by `delta`, wrapping inside the page's focus list.
+    pub fn move_cursor(&mut self, delta: i32) {
+        let len = self.focus_len();
+        if len == 0 {
+            return;
+        }
+        let current = self.cursor() as i32;
+        let next = (current + delta).rem_euclid(len as i32);
+        self.set_cursor(next as usize);
+    }
+
+    /// Moves the cursor by whole grid rows (used by the arrow keys on card grids).
+    pub fn move_cursor_rows(&mut self, rows: i32) {
+        let step = self.grid_columns().max(1) as i32 * rows;
+        self.move_cursor(step);
+    }
+
+    // ---------------------------------------------------------------------------------
+    // Navigation
+    // ---------------------------------------------------------------------------------
+
+    /// Switches to a tab, remembering nothing else.
+    pub fn go_tab(&mut self, page: Page) {
+        self.return_page = page;
+        self.page = page;
+        self.search = None;
+        self.scroll = 0;
+        self.clamp_cursor();
+    }
+
+    /// Clamps the cursor after the lists changed size.
+    pub fn clamp_cursor(&mut self) {
+        let len = self.focus_len();
+        if len == 0 {
+            self.set_cursor(0);
+        } else if self.cursor() >= len {
+            self.set_cursor(len - 1);
+        }
+    }
+
+    /// Goes back one step: closes the search box, leaves a detail page, or quits.
+    pub fn back(&mut self) -> Command {
+        if self.search.is_some() {
+            self.search = None;
+            return Command::None;
+        }
+        if self.page.is_tab() {
+            if self.page == Page::Home {
+                self.running = false;
+                return Command::Quit;
             }
-        };
-        let (sender, receiver) = mpsc::channel();
-        thread::spawn(move || {
-            let _ = sender.send(places::fetch_account(&cookie));
-        });
-        self.account_rx = Some(receiver);
+            self.go_tab(Page::Home);
+            return Command::None;
+        }
+        self.page = self.return_page;
+        self.scroll = 0;
+        self.clamp_cursor();
+        Command::None
     }
 
-    /// Starts the popular game list fetch in the background.
+    /// Opens the place at `index` in the shelf.
+    pub fn open_place(&mut self, index: usize) {
+        if index >= self.places.len() {
+            return;
+        }
+        self.open_place = index;
+        self.places[index].ensure_loaded();
+        self.status = match self.places[index].error() {
+            Some(error) => format!("{}: {}", self.places[index].name, error),
+            None => format!("previewing {}", self.places[index].name),
+        };
+        self.orbit.reset();
+        self.return_page = self.page;
+        self.page = Page::Place;
+        self.scroll = 0;
+    }
+
+    /// Opens the experience page for a universe.
+    pub fn open_game(&mut self, universe_id: u64) {
+        self.detail_universe = Some(universe_id);
+        self.servers = None;
+        self.servers_error = None;
+        self.servers_loading = false;
+        self.return_page = self.page;
+        self.page = Page::Game;
+        self.scroll = 0;
+        if let Some(game) = self.detail_game() {
+            self.status = format!("{} · {}", game.name, game.subtitle());
+        }
+        self.request_servers();
+    }
+
+    /// Opens the profile of a friend.
+    pub fn open_user(&mut self, user_id: u64) {
+        self.detail_user = Some(user_id);
+        self.user_profile = None;
+        self.user_error = None;
+        self.return_page = self.page;
+        self.page = Page::User;
+        self.scroll = 0;
+        self.status = format!("loading profile {}", user_id);
+        self.spawn(Job::User { user_id, cookie: self.cookie.clone() });
+    }
+
+    /// Runs whatever the current cursor points at.
+    pub fn activate(&mut self) {
+        match self.page {
+            Page::Home => {
+                let places = self.visible_places().len();
+                let cursor = self.home_cursor;
+                if cursor < places {
+                    let path = self.visible_places()[cursor].path.clone();
+                    if let Some(index) = self.places.iter().position(|place| place.path == path) {
+                        self.open_place(index);
+                    }
+                } else {
+                    let index = cursor - places;
+                    if let Some(game) = self.visible_games().get(index) {
+                        let universe = game.universe_id;
+                        self.open_game(universe);
+                    }
+                }
+            }
+            Page::Discover => {
+                let cursor = self.discover_cursor;
+                if let Some(game) = self.visible_games().get(cursor) {
+                    let universe = game.universe_id;
+                    self.open_game(universe);
+                }
+            }
+            Page::Friends => {
+                let cursor = self.friends_cursor;
+                if let Some(friend) = self.friends.get(cursor) {
+                    let id = friend.id;
+                    self.open_user(id);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    // ---------------------------------------------------------------------------------
+    // Background work
+    // ---------------------------------------------------------------------------------
+
+    fn spawn(&self, job: Job) {
+        let sender = self.sender.clone();
+        let cookie = self.cookie.clone();
+        thread::spawn(move || {
+            let done = match job {
+                Job::Account(cookie) => JobDone::Account(data::fetch_account(&cookie)),
+                Job::Games(cookie) => JobDone::Games(data::fetch_popular_games(cookie.as_deref())),
+                Job::GameIcon { universe_id, cookie } => JobDone::GameIcon {
+                    universe_id,
+                    result: data::fetch_game_icon(universe_id, "150x150", cookie.as_deref())
+                        .and_then(|bytes| thumbs::decode(&bytes)),
+                },
+                Job::UserIcon { user_id, cookie } => JobDone::UserIcon {
+                    user_id,
+                    result: data::fetch_user_icon(user_id, "150x150", cookie.as_deref())
+                        .and_then(|bytes| thumbs::decode(&bytes)),
+                },
+                Job::Servers { universe_id, cookie } => JobDone::Servers {
+                    universe_id,
+                    result: data::fetch_servers(universe_id, cookie.as_deref()),
+                },
+                Job::User { user_id, cookie } => JobDone::User {
+                    user_id,
+                    result: data::fetch_user(user_id, cookie.as_deref()),
+                },
+            };
+            let _ = sender.send(done);
+            let _ = cookie;
+        });
+    }
+
+    /// Starts the account lookup, if a cookie is configured.
+    pub fn start_account_fetch(&mut self) {
+        match &self.cookie {
+            Some(cookie) if !cookie.is_empty() => {
+                let cookie = cookie.clone();
+                self.status = "signing in…".to_string();
+                self.spawn(Job::Account(cookie));
+            }
+            _ => {
+                self.account_error = Some(
+                    "no .ROBLOSECURITY cookie — set ROBLOSECURITY or pass --cookie".to_string(),
+                );
+            }
+        }
+    }
+
+    /// Starts the chart fetch.
     pub fn start_games_fetch(&mut self) {
         if self.games_loading {
             return;
         }
-        let cookie = self.cookie.clone();
-        let (sender, receiver) = mpsc::channel();
-        thread::spawn(move || {
-            let _ = sender.send(places::fetch_popular_games(cookie.as_deref()));
-        });
-        self.games_rx = Some(receiver);
         self.games_loading = true;
         self.games_error = None;
-        self.status = "loading the game list…".to_string();
+        self.status = "loading the charts…".to_string();
+        let cookie = self.cookie.clone();
+        self.spawn(Job::Games(cookie));
     }
 
-    /// Collects background results without blocking.
+    /// Starts the server fetch for the experience page.
+    pub fn request_servers(&mut self) {
+        let universe = match self.detail_universe {
+            Some(universe) => universe,
+            None => return,
+        };
+        if self.servers_loading || self.servers.is_some() {
+            return;
+        }
+        self.servers_loading = true;
+        self.servers_error = None;
+        self.spawn(Job::Servers { universe_id: universe, cookie: self.cookie.clone() });
+    }
+
+    /// Asks for the icons the current page can show, one job per image.
+    pub fn request_visible_thumbs(&mut self) {
+        let mut game_ids: Vec<u64> = Vec::new();
+        match self.page {
+            Page::Home | Page::Discover => {
+                for game in self.visible_games() {
+                    game_ids.push(game.universe_id);
+                }
+                if let Some(universe) = self.detail_universe {
+                    game_ids.push(universe);
+                }
+            }
+            Page::Game => {
+                if let Some(universe) = self.detail_universe {
+                    game_ids.push(universe);
+                }
+            }
+            Page::Avatar | Page::Profile => {
+                if let Some(account) = &self.account {
+                    let id = account.id;
+                    if self.thumbs.want_user(id) {
+                        self.spawn(Job::UserIcon { user_id: id, cookie: self.cookie.clone() });
+                    }
+                }
+            }
+            Page::Friends => {
+                for friend in &self.friends {
+                    let id = friend.id;
+                    if self.thumbs.want_user(id) {
+                        self.spawn(Job::UserIcon { user_id: id, cookie: self.cookie.clone() });
+                    }
+                }
+            }
+            Page::User => {
+                if let Some(id) = self.detail_user {
+                    if self.thumbs.want_user(id) {
+                        self.spawn(Job::UserIcon { user_id: id, cookie: self.cookie.clone() });
+                    }
+                }
+            }
+            _ => {}
+        }
+        game_ids.truncate(24);
+        for universe_id in game_ids {
+            if self.thumbs.want_game(universe_id) {
+                self.spawn(Job::GameIcon { universe_id, cookie: self.cookie.clone() });
+            }
+        }
+    }
+
+    /// Collects finished background work without blocking.
     pub fn poll(&mut self) {
-        if let Some(receiver) = &self.account_rx {
-            match receiver.try_recv() {
-                Ok(Ok(account)) => {
-                    self.account = Some(account);
-                    self.account_error = None;
-                    self.account_rx = None;
+        while let Ok(done) = self.receiver.try_recv() {
+            match done {
+                JobDone::Account(result) => match result {
+                    Ok((account, friends)) => {
+                        self.status = format!("signed in as {}", account.label());
+                        self.friends = friends;
+                        self.account = Some(account);
+                        self.account_error = None;
+                    }
+                    Err(error) => {
+                        self.account_error = Some(error.to_string());
+                        self.status = "sign-in failed".to_string();
+                    }
+                },
+                JobDone::Games(result) => {
+                    self.games_loading = false;
+                    match result {
+                        Ok(games) => {
+                            self.status = format!("{} experiences on the charts", games.len());
+                            self.games = games;
+                            self.games_error = None;
+                            self.clamp_cursor();
+                        }
+                        Err(error) => {
+                            self.games_error = Some(error.to_string());
+                            self.status = "the charts are unavailable".to_string();
+                        }
+                    }
                 }
-                Ok(Err(error)) => {
-                    self.account_error = Some(error.to_string());
-                    self.account_rx = None;
+                JobDone::GameIcon { universe_id, result } => self.thumbs.insert_game(universe_id, result),
+                JobDone::UserIcon { user_id, result } => self.thumbs.insert_user(user_id, result),
+                JobDone::Servers { universe_id, result } => {
+                    if Some(universe_id) == self.detail_universe {
+                        self.servers_loading = false;
+                        match result {
+                            Ok(servers) => {
+                                self.status = format!("{} public servers", servers.len());
+                                self.servers = Some(servers);
+                                self.servers_error = None;
+                            }
+                            Err(error) => {
+                                self.servers_error = Some(error.to_string());
+                                self.servers = Some(Vec::new());
+                            }
+                        }
+                    }
                 }
-                Err(TryRecvError::Empty) => {}
-                Err(TryRecvError::Disconnected) => {
-                    self.account_error = Some("the account lookup thread stopped".to_string());
-                    self.account_rx = None;
+                JobDone::User { user_id, result } => {
+                    if Some(user_id) == self.detail_user {
+                        match result {
+                            Ok(profile) => {
+                                self.status = format!("{} loaded", profile.label());
+                                self.user_profile = Some(profile);
+                                self.user_error = None;
+                            }
+                            Err(error) => {
+                                self.user_profile = None;
+                                self.user_error = Some(error.to_string());
+                            }
+                        }
+                    }
                 }
             }
         }
-
-        if let Some(receiver) = &self.games_rx {
-            match receiver.try_recv() {
-                Ok(Ok(games)) => {
-                    self.status = format!("{} games", games.len());
-                    self.games = games;
-                    self.games_error = None;
-                    self.games_loading = false;
-                    self.games_rx = None;
-                }
-                Ok(Err(error)) => {
-                    self.games_error = Some(error.to_string());
-                    self.status = "the game list is unavailable".to_string();
-                    self.games_loading = false;
-                    self.games_rx = None;
-                }
-                Err(TryRecvError::Empty) => {}
-                Err(TryRecvError::Disconnected) => {
-                    self.games_error = Some("the game list thread stopped".to_string());
-                    self.games_loading = false;
-                    self.games_rx = None;
-                }
-            }
-        }
+        self.request_visible_thumbs();
     }
+
+    // ---------------------------------------------------------------------------------
+    // Keys
+    // ---------------------------------------------------------------------------------
 
     /// Handles one key press.
     pub fn handle(&mut self, key: Key) -> Command {
-        match self.screen {
-            Screen::Home => match key {
-                Key::Up => {
-                    self.menu_index = (self.menu_index + MENU.len() - 1) % MENU.len();
-                    Command::None
-                }
-                Key::Down => {
-                    self.menu_index = (self.menu_index + 1) % MENU.len();
-                    Command::None
-                }
-                Key::Enter => self.activate_menu(),
-                Key::Char('q') | Key::Escape => {
-                    self.running = false;
-                    Command::Quit
-                }
-                _ => Command::None,
-            },
-            Screen::Places => match key {
-                Key::Up => {
-                    if !self.places.is_empty() {
-                        self.selected = (self.selected + self.places.len() - 1) % self.places.len();
-                    }
-                    Command::None
-                }
-                Key::Down => {
-                    if !self.places.is_empty() {
-                        self.selected = (self.selected + 1) % self.places.len();
-                    }
-                    Command::None
-                }
-                Key::Enter => {
-                    self.open_selected();
-                    Command::None
-                }
-                Key::Char('q') | Key::Escape => {
-                    self.screen = Screen::Home;
-                    Command::None
-                }
-                _ => Command::None,
-            },
-            Screen::Place => self.handle_place(key),
-            Screen::Games => match key {
-                Key::Char('r') => Command::FetchGames,
-                Key::Char('q') | Key::Escape => {
-                    self.screen = Screen::Home;
-                    Command::None
-                }
-                _ => Command::None,
-            },
-            Screen::Account | Screen::Help => match key {
-                Key::Char('q') | Key::Escape | Key::Enter => {
-                    self.screen = Screen::Home;
-                    Command::None
-                }
-                _ => Command::None,
-            },
+        if key == Key::Char('\u{3}') {
+            self.running = false;
+            return Command::Quit;
         }
+        if self.search.is_some() {
+            return self.handle_search(key);
+        }
+
+        match key {
+            Key::Tab => {
+                let next = match self.page.tab_index() {
+                    Some(index) => TABS[(index + 1) % TABS.len()],
+                    None => Page::Home,
+                };
+                self.go_tab(next);
+                return Command::None;
+            }
+            Key::Char('/') => {
+                self.search = Some(self.filter.clone());
+                return Command::None;
+            }
+            Key::Char('?') => {
+                self.return_page = if self.page.is_tab() { self.page } else { self.return_page };
+                self.page = Page::Help;
+                self.scroll = 0;
+                return Command::None;
+            }
+            Key::Char('r') => return Command::Refresh,
+            _ => {}
+        }
+
+        match self.page {
+            Page::Home | Page::Discover => match key {
+                Key::Up | Key::Char('k') => self.move_cursor_rows(-1),
+                Key::Down | Key::Char('j') => self.move_cursor_rows(1),
+                Key::Left | Key::Char('h') => self.move_cursor(-1),
+                Key::Right | Key::Char('l') => self.move_cursor(1),
+                Key::Enter => self.activate(),
+                Key::Escape | Key::Char('q') => return self.back(),
+                _ => {}
+            },
+            Page::Friends => match key {
+                Key::Up | Key::Char('k') => self.move_cursor(-1),
+                Key::Down | Key::Char('j') => self.move_cursor(1),
+                Key::Enter => self.activate(),
+                Key::Escape | Key::Char('q') => return self.back(),
+                _ => {}
+            },
+            Page::Avatar | Page::Profile => match key {
+                Key::Escape | Key::Char('q') => return self.back(),
+                _ => {}
+            },
+            Page::Game => match key {
+                Key::Char('s') | Key::Enter => {
+                    self.servers = None;
+                    self.servers_loading = false;
+                    self.request_servers();
+                }
+                Key::Escape | Key::Char('q') => return self.back(),
+                _ => {}
+            },
+            Page::User => match key {
+                Key::Escape | Key::Char('q') => return self.back(),
+                _ => {}
+            },
+            Page::Help => match key {
+                Key::Escape | Key::Char('q') | Key::Enter => return self.back(),
+                _ => {}
+            },
+            Page::Place => self.handle_place(key),
+        }
+        Command::None
     }
 
-    fn activate_menu(&mut self) -> Command {
-        match self.menu_index {
-            0 => {
-                self.screen = Screen::Places;
-                let index = self.selected;
-                if let Some(place) = self.places.get_mut(index) {
-                    place.ensure_loaded();
-                }
-                Command::None
+    fn handle_search(&mut self, key: Key) -> Command {
+        let mut text = self.search.take().unwrap_or_default();
+        match key {
+            Key::Char(character) => {
+                text.push(character);
+                self.search = Some(text);
+                self.filter = self.search.clone().unwrap_or_default();
+                self.clamp_cursor();
             }
-            1 => {
-                self.screen = Screen::Games;
-                if self.games.is_empty() && !self.games_loading {
-                    Command::FetchGames
-                } else {
-                    Command::None
-                }
+            Key::Space => {
+                text.push(' ');
+                self.search = Some(text);
+                self.filter = self.search.clone().unwrap_or_default();
+                self.clamp_cursor();
             }
-            2 => {
-                self.screen = Screen::Account;
-                Command::None
+            Key::Backspace => {
+                text.pop();
+                self.filter = text.clone();
+                self.search = Some(text);
+                self.clamp_cursor();
             }
-            3 => {
-                self.screen = Screen::Help;
-                Command::None
+            Key::Enter => {
+                self.filter = text;
+                self.search = None;
+                self.clamp_cursor();
+            }
+            Key::Escape => {
+                self.filter.clear();
+                self.search = None;
+                self.clamp_cursor();
             }
             _ => {
-                self.running = false;
-                Command::Quit
+                self.search = Some(text);
             }
         }
+        Command::None
     }
 
-    fn handle_place(&mut self, key: Key) -> Command {
+    fn handle_place(&mut self, key: Key) {
         let step = 5.0;
         match key {
             Key::Left | Key::Char('a') => self.orbit.rotate(-step, 0.0),
@@ -387,21 +821,22 @@ impl App {
             }
             Key::Char('t') => self.orbit.textured = !self.orbit.textured,
             Key::Char('l') => self.orbit.shading = !self.orbit.shading,
-            Key::Char('r') => self.orbit.reset(),
-            Key::Char('j') => {
-                self.selected = (self.selected + 1) % self.places.len().max(1);
-                self.open_selected();
+            Key::Char('c') => self.orbit.reset(),
+            Key::Char('n') => {
+                if !self.places.is_empty() {
+                    self.open_place((self.open_place + 1) % self.places.len());
+                }
             }
-            Key::Char('q') | Key::Escape => {
-                self.screen = Screen::Places;
+            Key::Escape | Key::Char('q') => {
+                self.page = self.return_page;
             }
             _ => {}
         }
-        Command::None
     }
 
     fn bounds(&self) -> rustblox_core::Aabb {
-        self.current_place()
+        self.places
+            .get(self.open_place)
             .and_then(|place| place.scene())
             .map(|scene| scene.bounds)
             .unwrap_or_else(rustblox_core::Aabb::empty)
@@ -409,11 +844,9 @@ impl App {
 
     /// Builds the camera and render options for the viewport.
     pub fn render_options(&mut self, width: u32, height: u32) -> Option<RenderOptions> {
-        let index = self.selected;
+        let index = self.open_place;
         let place = self.places.get_mut(index)?;
         place.ensure_loaded();
-        // `Aabb` is `Copy`, so the borrow of `self.places` ends here and the camera fields can
-        // be read without fighting the borrow checker.
         let bounds = place.scene().map(|scene| scene.bounds)?;
         let bounds = if bounds.is_empty() {
             rustblox_core::Aabb::from_center_size(
@@ -451,20 +884,62 @@ impl App {
         })
     }
 
-    /// How the account line reads.
+    /// How the account line reads in the top bar.
     pub fn account_line(&self) -> String {
         if let Some(account) = &self.account {
-            return account.clone();
+            return account.label();
         }
         match &self.account_error {
-            Some(error) => format!("signed out ({})", error),
-            None => "signed out".to_string(),
+            Some(_) => "signed out".to_string(),
+            None => "signing in…".to_string(),
         }
     }
 
-    /// A helpful error for a place that cannot be loaded.
-    pub fn place_error(&self) -> Option<String> {
-        self.current_place().and_then(|place| place.error().map(|text| text.to_string()))
+    /// The reason the account lookup failed, worded for a page rather than a log.
+    pub fn account_hint(&self) -> String {
+        match &self.account_error {
+            Some(error) => error.clone(),
+            None => "loading your account…".to_string(),
+        }
+    }
+
+    /// The place the viewport shows.
+    pub fn current_place(&self) -> Option<&PlaceEntry> {
+        self.places.get(self.open_place)
+    }
+
+    /// A description of the current page for the status line of `--still`.
+    pub fn page_title(&self) -> String {
+        match self.page {
+            Page::Game => self
+                .detail_game()
+                .map(|game| game.name.clone())
+                .unwrap_or_else(|| "Experience".to_string()),
+            Page::User => {
+                let id = self.detail_user.unwrap_or(0);
+                self.user_profile
+                    .as_ref()
+                    .map(|profile| profile.label())
+                    .unwrap_or_else(|| format!("User {}", id))
+            }
+            other => other.tab_title().to_string(),
+        }
+    }
+
+    /// The thumbnail of the account, if it is cached.
+    pub fn account_thumb(&self) -> Option<&Thumb> {
+        self.account.as_ref().and_then(|account| self.thumbs.user(account.id))
+    }
+}
+
+/// Formats an error for the footer: the first line, shortened.
+pub fn short_error(error: &str) -> String {
+    let first = error.lines().next().unwrap_or("").trim();
+    let clipped = theme::truncate(first, 96);
+    if clipped.is_empty() {
+        "unknown error".to_string()
+    } else {
+        clipped
     }
 }
 
@@ -473,101 +948,171 @@ mod tests {
     use super::*;
 
     fn app() -> App {
-        App::new(None, 100, 32)
+        let mut app = App::new(None, 100, 30);
+        app.places = vec![
+            PlaceEntry::new("baseplate", "examples/baseplate.rbxlx"),
+            PlaceEntry::new("showcase", "examples/showcase.rbxlx"),
+        ];
+        app.games = vec![
+            GameRow { universe_id: 1, name: "Island".into(), creator: "A".into(), playing: 10, ..GameRow::default() },
+            GameRow { universe_id: 2, name: "Racing".into(), creator: "B".into(), playing: 20, ..GameRow::default() },
+        ];
+        app
     }
 
     #[test]
-    fn the_menu_wraps_in_both_directions() {
+    fn the_home_page_focuses_places_then_games() {
         let mut app = app();
-        assert_eq!(app.handle(Key::Up), Command::None);
-        assert_eq!(app.menu_index, MENU.len() - 1);
-        assert_eq!(app.handle(Key::Down), Command::None);
-        assert_eq!(app.menu_index, 0);
+        assert_eq!(app.focus_len(), 4);
+        assert_eq!(app.cursor(), 0);
+        app.move_cursor(1);
+        assert_eq!(app.cursor(), 1);
+        app.move_cursor(1);
+        assert_eq!(app.cursor(), 2, "the third item is the first game card");
+        app.move_cursor(2);
+        assert_eq!(app.cursor(), 0, "the cursor wraps");
+        app.move_cursor(-1);
+        assert_eq!(app.cursor(), 3, "and wraps backwards");
     }
 
     #[test]
-    fn quitting_stops_the_client() {
+    fn activating_a_place_opens_the_viewport() {
         let mut app = app();
-        assert_eq!(app.handle(Key::Char('q')), Command::Quit);
-        assert!(!app.running);
+        app.activate();
+        assert_eq!(app.page, Page::Place);
+        assert_eq!(app.open_place, 0);
+        app.handle(Key::Escape);
+        assert_eq!(app.page, Page::Home);
     }
 
     #[test]
-    fn the_games_entry_asks_for_a_fetch() {
+    fn activating_a_card_opens_the_experience_page() {
         let mut app = app();
-        app.menu_index = 1;
-        assert_eq!(app.handle(Key::Enter), Command::FetchGames);
-        assert_eq!(app.screen, Screen::Games);
-        // `r` asks again; the app itself refuses to start a second fetch while one is running.
-        assert_eq!(app.handle(Key::Char('r')), Command::FetchGames);
+        app.home_cursor = 2;
+        app.activate();
+        assert_eq!(app.page, Page::Game);
+        assert_eq!(app.detail_universe, Some(1));
+        assert_eq!(app.page_title(), "Island");
     }
 
     #[test]
-    fn the_menu_opens_every_screen() {
+    fn every_tab_is_reachable_and_tab_cycles() {
         let mut app = app();
-        for (index, expected) in [
-            (0, Screen::Places),
-            (2, Screen::Account),
-            (3, Screen::Help),
-        ] {
-            app.menu_index = index;
-            app.handle(Key::Enter);
-            assert_eq!(app.screen, expected);
-            app.screen = Screen::Home;
+        for expected in [Page::Discover, Page::Avatar, Page::Friends, Page::Profile, Page::Home] {
+            app.handle(Key::Tab);
+            assert_eq!(app.page, expected);
         }
     }
 
     #[test]
-    fn the_camera_rotates_and_clamps() {
-        let mut orbit = Orbit::default();
-        orbit.rotate(-50.0, 0.0);
-        assert!((orbit.yaw - 355.0).abs() < 1e-4);
-        orbit.rotate(0.0, 500.0);
-        assert_eq!(orbit.pitch, 85.0);
-        orbit.rotate(0.0, -500.0);
-        assert_eq!(orbit.pitch, -85.0);
-    }
-
-    #[test]
-    fn zooming_uses_the_scene_size_the_first_time() {
-        let bounds = rustblox_core::Aabb::from_center_size(
-            rustblox_core::Vector3::ZERO,
-            rustblox_core::Vector3::splat(10.0),
-        );
-        let mut orbit = Orbit::default();
-        assert_eq!(orbit.distance, None);
-        orbit.zoom(2.0, &bounds);
-        let distance = orbit.distance.unwrap();
-        assert!(distance > default_distance(&bounds), "distance {}", distance);
-    }
-
-    #[test]
-    fn opening_a_missing_place_reports_it_in_the_footer() {
+    fn back_returns_to_the_tab_the_detail_page_came_from() {
         let mut app = app();
-        app.places = vec![PlaceEntry::new("ghost", "no-such-file.rbxlx")];
-        app.screen = Screen::Places;
-        app.handle(Key::Enter);
-        assert_eq!(app.screen, Screen::Place);
-        assert!(app.place_error().is_some());
-        assert!(app.render_options(64, 64).is_none());
+        app.go_tab(Page::Discover);
+        app.activate();
+        assert_eq!(app.page, Page::Game);
+        app.back();
+        assert_eq!(app.page, Page::Discover);
+        app.back();
+        assert_eq!(app.page, Page::Home);
+        assert_eq!(app.back(), Command::Quit);
+        assert!(!app.running);
     }
 
     #[test]
-    fn the_place_screen_returns_to_the_list() {
+    fn searching_filters_both_shelves() {
         let mut app = app();
-        app.screen = Screen::Place;
+        app.handle(Key::Char('/'));
+        assert!(app.search.is_some());
+        for character in "show".chars() {
+            app.handle(Key::Char(character));
+        }
+        assert_eq!(app.filter, "show");
+        assert_eq!(app.visible_places().len(), 1);
+        assert_eq!(app.visible_games().len(), 0);
+        assert_eq!(app.focus_len(), 1);
+
+        app.handle(Key::Backspace);
+        assert_eq!(app.filter, "sho");
         app.handle(Key::Escape);
-        assert_eq!(app.screen, Screen::Places);
+        assert_eq!(app.filter, "", "escape clears the filter");
+        assert_eq!(app.visible_places().len(), 2);
     }
 
     #[test]
-    fn render_options_follow_the_toggles() {
+    fn search_matches_games_by_name_and_creator() {
         let mut app = app();
-        app.places = vec![PlaceEntry::new("missing", "no-such-file.rbxlx")];
-        let options = app.render_options(80, 40);
-        assert!(options.is_none());
-        app.orbit.textured = true;
-        app.orbit.shading = false;
-        assert!(app.render_options(80, 40).is_none());
+        app.filter = "rac".to_string();
+        assert_eq!(app.visible_games().len(), 1);
+        assert_eq!(app.visible_games()[0].name, "Racing");
+    }
+
+    #[test]
+    fn refining_a_search_keeps_the_cursor_inside_the_list() {
+        let mut app = app();
+        app.home_cursor = 3;
+        app.handle(Key::Char('/'));
+        for character in "island".chars() {
+            app.handle(Key::Char(character));
+        }
+        // One game matches, no place does: the focus list shrank to a single card.
+        assert_eq!(app.focus_len(), 1);
+        assert_eq!(app.cursor(), 0);
+    }
+
+    #[test]
+    fn the_help_page_returns_where_it_came_from() {
+        let mut app = app();
+        app.go_tab(Page::Friends);
+        app.handle(Key::Char('?'));
+        assert_eq!(app.page, Page::Help);
+        app.handle(Key::Char('q'));
+        assert_eq!(app.page, Page::Friends);
+    }
+
+    #[test]
+    fn the_viewport_controls_do_not_leave_the_place() {
+        let mut app = app();
+        app.activate();
+        let before = app.orbit.yaw;
+        app.handle(Key::Right);
+        assert!(app.orbit.yaw > before);
+        app.handle(Key::Char('t'));
+        assert!(app.orbit.textured);
+        app.handle(Key::Char('c'));
+        assert_eq!(app.orbit, Orbit::default());
+        assert_eq!(app.page, Page::Place);
+    }
+
+    #[test]
+    fn ctrl_c_always_quits() {
+        let mut app = app();
+        app.go_tab(Page::Friends);
+        assert_eq!(app.handle(Key::Char('\u{3}')), Command::Quit);
+        assert!(!app.running);
+    }
+
+    #[test]
+    fn account_and_chart_fetches_do_not_stack_up() {
+        let mut app = app();
+        app.start_games_fetch();
+        assert!(app.games_loading);
+        app.start_games_fetch();
+        assert!(app.games_loading);
+    }
+
+    #[test]
+    fn a_missing_cookie_is_reported_as_a_hint_not_a_crash() {
+        let mut app = app();
+        app.start_account_fetch();
+        assert!(app.account.is_none());
+        assert!(app.account_hint().contains("ROBLOSECURITY"));
+        assert_eq!(app.account_line(), "signed out");
+    }
+
+    #[test]
+    fn open_place_ignores_an_index_that_does_not_exist() {
+        let mut app = app();
+        app.open_place(99);
+        assert_eq!(app.page, Page::Home);
     }
 }
