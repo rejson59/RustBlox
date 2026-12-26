@@ -393,7 +393,7 @@ mod tests {
                 assert!(r <= flat_r, "a texture can only darken a part");
                 if r + 6 >= flat_r {
                     bright += 1;
-                } else if r * 4 <= flat_r {
+                } else if u16::from(r) * 4 <= u16::from(flat_r) {
                     dark += 1;
                 }
             }
