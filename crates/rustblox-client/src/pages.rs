@@ -317,6 +317,7 @@ fn profile(app: &App, width: usize) -> Content {
                 &theme::count(account.friend_count as i64),
                 width,
             ));
+            content.push(widgets::field("roblox app", &app.player_line(), width));
         }
         None => {
             for line in signed_out(app, width) {
@@ -423,8 +424,9 @@ fn game(app: &App, width: usize) -> Content {
                 ));
             }
             Some(servers) => {
-                for server in servers.iter().take(8) {
-                    content.push(server_row(server, width));
+                for (index, server) in servers.iter().take(8).enumerate() {
+                    let selected = index == app.servers_cursor.min(servers.len() - 1);
+                    content.push(server_row(server, width, selected));
                 }
             }
             None => content.push(theme::fit(
@@ -435,29 +437,43 @@ fn game(app: &App, width: usize) -> Content {
     }
 
     content.blank();
+    content.push(widgets::section("Play", "", width));
+    content.push(widgets::field("roblox app", &app.player_line(), width));
+    let target = match app.selected_server() {
+        Some(server) => format!("this exact server ({})", &server.id[..server.id.len().min(8)]),
+        None => "the experience (Roblox picks a server)".to_string(),
+    };
     content.push(theme::fit(
         &format!(
-            "    {}",
-            paint(
-                "Joining one of these servers needs the client↔server game protocol, which is proprietary, \
-                 encrypted and not something RustBlox implements. A place file you have locally can be \
-                 previewed instead — see the Home tab.",
-                theme::DIM
-            )
+            "    {} {}",
+            paint("p", theme::ACCENT),
+            paint(&format!("open {} in the official client", target), theme::TEXT)
         ),
         width,
     ));
+    for line in theme::wrap(
+        "That is the whole trick: the last step is a roblox:// deep link — the same one the \
+         website's Join button opens — handed to the Roblox app installed on this machine. RustBlox \
+         does everything up to the session and none of the session itself: the client↔server \
+         protocol is proprietary, encrypted and not implemented here, which is why the game runs in \
+         the official client and not in this window.",
+        width.saturating_sub(8),
+    ) {
+        content.push(theme::fit(&format!("    {}", paint(&line, theme::DIM)), width));
+    }
     content
 }
 
-fn server_row(server: &ServerRow, width: usize) -> String {
+fn server_row(server: &ServerRow, width: usize, selected: bool) -> String {
     let fill = if server.max_players > 0 {
         server.playing as f32 / server.max_players as f32
     } else {
         0.0
     };
+    let marker = if selected { paint("▸", theme::ACCENT) } else { " ".to_string() };
     let label = format!(
-        "    {} {} {:>3}/{:<3} {}",
+        "  {} {} {} {:>3}/{:<3} {}",
+        marker,
         paint(&theme::truncate(&server.id, 8), theme::FAINT),
         paint(&theme::progress(fill, 10), theme::ACCENT),
         server.playing,
@@ -546,13 +562,14 @@ fn help(app: &App, width: usize) -> Content {
     content.blank();
     content.push(widgets::section("Keys", "", width));
     content.blank();
-    let bindings: [(&str, &str); 12] = [
+    let bindings: [(&str, &str); 13] = [
         ("↑ ↓ ← →", "move around a page, orbit the camera in a place"),
         ("Enter", "open the selected place, experience or friend"),
         ("Tab", "next tab (Home, Discover, Avatar, Friends, Profile)"),
         ("/", "search the places and the charts"),
         ("r", "reload the charts"),
         ("s", "reload a server list"),
+        ("p", "play: hand the experience (or the selected server) to Roblox"),
         ("+ / -", "zoom the place viewport"),
         ("t / l", "toggle the texture / the shading"),
         ("c", "reset the camera"),
@@ -576,11 +593,21 @@ fn help(app: &App, width: usize) -> Content {
     for line in theme::wrap(
         "Real: place files in both formats, the instance tree, every PartType shape, textures, the \
          software renderer, the place viewport, and the public Web API — account, friends, charts, \
-         thumbnails, servers. Not here: meshes, terrain, physics, Luau, and joining a live server.",
+         thumbnails, servers. Not here: meshes, terrain, physics, Luau, and the game session itself.",
         width.saturating_sub(8),
     ) {
         content.push(theme::fit(&format!("    {}", paint(&line, theme::DIM)), width));
     }
+    content.blank();
+    for line in theme::wrap(
+        "The session is the one thing that stays with the official client, so pressing p hands the \
+         experience to it through the same roblox:// link the website uses. Nothing is patched, \
+         injected or reverse-engineered: a URL, and a process spawn.",
+        width.saturating_sub(8),
+    ) {
+        content.push(theme::fit(&format!("    {}", paint(&line, theme::DIM)), width));
+    }
+    content.push(widgets::field("roblox app", &app.player_line(), width));
     content.blank();
     content.push(theme::fit(
         &format!(
@@ -609,7 +636,7 @@ pub fn hints(app: &App) -> String {
         Page::Discover => "↑↓←→ move · Enter open · / search · Tab tabs · q back".to_string(),
         Page::Friends => "↑↓ move · Enter profile · q back".to_string(),
         Page::Avatar | Page::Profile => "Tab tabs · ? keys · q back".to_string(),
-        Page::Game => "s servers · q back".to_string(),
+        Page::Game => "↑↓ server · p play in Roblox · s servers · q back".to_string(),
         Page::User => "q back".to_string(),
         Page::Help => "q back".to_string(),
         Page::Place => {
@@ -718,7 +745,7 @@ mod tests {
     }
 
     #[test]
-    fn the_experience_page_says_why_it_cannot_join() {
+    fn the_experience_page_says_the_session_stays_with_roblox() {
         let mut app = app();
         app.page = Page::Game;
         app.detail_universe = Some(1);
@@ -727,6 +754,7 @@ mod tests {
         assert!(text.contains("Public servers"));
         assert!(text.contains("press s to load the server list"));
         assert!(text.contains("proprietary"));
+        assert!(text.contains("in the official client"));
         assert!(widths(&content, 90));
     }
 
@@ -746,6 +774,26 @@ mod tests {
         assert!(text.contains("▰▰▰▰▰▱▱▱▱▱"));
         assert!(text.contains("5/10"));
         assert!(text.contains("40 ms"));
+    }
+
+    #[test]
+    fn the_experience_page_offers_the_hand_off_to_the_official_client() {
+        let mut app = app();
+        app.games[0].place_id = 4242;
+        app.page = Page::Game;
+        app.detail_universe = Some(1);
+        app.servers = Some(vec![ServerRow {
+            id: "srv-2".to_string(),
+            playing: 1,
+            max_players: 10,
+            ping: 5,
+            fps: 60.0,
+        }]);
+        let text = build(&app).lines.join("\n");
+        assert!(text.contains("Play"), "{}", text);
+        assert!(text.contains("in the official client"), "{}", text);
+        assert!(text.contains("this exact server (srv-2"), "{}", text);
+        assert!(text.contains("roblox://"), "the page explains the link: {}", text);
     }
 
     #[test]

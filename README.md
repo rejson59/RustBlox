@@ -38,10 +38,34 @@ buried in a FAQ.
 | Login through the website's own flow, Open Cloud (DataStore, Messaging Service) | **reimplemented** — cookie-based session, Open Cloud key |
 | Meshes (`MeshPart`, `SpecialMesh`, `UnionOperation`), terrain, `SurfaceAppearance` | *approximated*: meshes draw as their bounding box, terrain is not drawn |
 | Physics, Luau, replication, animation, audio, particles, lighting engine | *not implemented* |
-| **Joining a live game session** | **cannot be done legally here** — see below |
+| **Joining a live game session** | **handed over, not reimplemented** — `p` opens the experience in the installed Roblox client (see below) |
 
-The last row is the whole reason this project is honest rather than fake. `RustBlox` will not
-pretend to have a "join" button that does nothing, so the client says so in the UI itself.
+The last row is the whole reason this project is honest rather than fake. `RustBlox` does not
+pretend to speak the game session, and it does not pretend a "join" button is coming either: it
+does everything up to the session, then hands the experience to the client that *can* run it.
+
+### Playing the real games: the hand-off
+
+RustBlox covers the client up to the instant a session starts — the home page, the charts, the
+experience pages, the server lists, your own place files. The session itself belongs to the
+official client, so the client hands over to it:
+
+* On an experience page, `↑`/`↓` picks one of the public servers, and `p` **opens that exact
+  experience and server in the Roblox client installed on this machine**.
+* The mechanism is the same one the website's own Join button uses: a
+  `roblox://experiences/start?placeId=…&gameInstanceId=…` deep link, given to whatever the system
+  has registered for the `roblox://` scheme. If no handler is registered, RustBlox falls back to
+  the `https://www.roblox.com/games/start?…` form, which the browser then hands to Roblox.
+* The place id comes from the chart row when the API reports it, and from
+  `apis.roblox.com/universes/v1/universes/{id}/placeId` otherwise.
+* `--player <command>` points the hand-off at a specific opener (on Linux that is usually
+  `sober` or `vinegar`, which provide the Roblox client); `--no-launch` prints the command instead
+  of running it, so you can see exactly what would happen. The Profile and Help pages show whether
+  a Roblox client was found.
+
+Nothing is patched, injected, hooked or reverse-engineered: it is a URL and a process spawn, the
+same thing a browser does when you click Join. Everything that can run in Rust does run in Rust;
+only the session, which cannot, stays with the official client.
 
 ### What cannot be cloned, and why
 
@@ -306,8 +330,11 @@ makes the PNG and OBJ writers testable against golden files.
 
 ## FAQ
 
-**Does it join games?** No, and it never will — see
-[What cannot be cloned](#what-cannot-be-cloned-and-why). It opens the places you have as files.
+**Does it join games?** Not by itself, and it never will — see
+[What cannot be cloned](#what-cannot-be-cloned-and-why). Pressing `p` on an experience page hands
+that experience (or the server you selected) to the Roblox client installed on your machine, which
+does the joining; RustBlox only builds the `roblox://` link. It also opens the places you have as
+files, in its own viewport.
 
 **Why a terminal client and not a window?** A window needs `winit`/`egui`/`wgpu`, i.e.
 dependencies, and this project's premise is that the Rust rewrite should stand on `std` alone.

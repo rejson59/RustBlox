@@ -6,6 +6,7 @@
 //! tests: [`App::handle`] takes a [`Key`] and returns a [`Command`] the event loop has to act on.
 
 use crate::data::{self, Account, FriendRow, GameRow, PlaceEntry, ServerRow, UserProfile};
+use crate::launch::{self, Launch};
 use crate::terminal::Key;
 use crate::theme;
 use crate::thumbs::{self, Thumb, Thumbs};
@@ -137,6 +138,7 @@ enum Job {
     UserIcon { user_id: u64, cookie: Option<String> },
     Servers { universe_id: u64, cookie: Option<String> },
     User { user_id: u64, cookie: Option<String> },
+    PlaceId { universe_id: u64, cookie: Option<String> },
 }
 
 /// What the background work produced.
@@ -147,6 +149,7 @@ enum JobDone {
     UserIcon { user_id: u64, result: Result<Texture> },
     Servers { universe_id: u64, result: Result<Vec<ServerRow>> },
     User { user_id: u64, result: Result<UserProfile> },
+    PlaceId { universe_id: u64, result: Result<u64> },
 }
 
 /// The whole client state.
@@ -183,6 +186,8 @@ pub struct App {
     pub detail_universe: Option<u64>,
     /// The servers of that universe, once fetched.
     pub servers: Option<Vec<ServerRow>>,
+    /// Which server on the experience page is selected.
+    pub servers_cursor: usize,
     /// Why the server list is empty.
     pub servers_error: Option<String>,
     /// Whether the server fetch is in flight.
@@ -201,6 +206,12 @@ pub struct App {
     pub filter: String,
     /// A short message shown in the footer.
     pub status: String,
+    /// A hand-off to the official client waiting to be performed by the event loop.
+    pub pending_launch: Option<Launch>,
+    /// The `roblox://` opener the user asked for with `--player`, if any.
+    pub player_override: Option<String>,
+    /// The official client, when one was found on this machine.
+    pub player: Option<String>,
     /// Terminal width.
     pub columns: u32,
     /// Terminal height.
@@ -253,6 +264,7 @@ impl App {
             open_place: 0,
             detail_universe: None,
             servers: None,
+            servers_cursor: 0,
             servers_error: None,
             servers_loading: false,
             detail_user: None,
@@ -262,6 +274,9 @@ impl App {
             search: None,
             filter: String::new(),
             status,
+            pending_launch: None,
+            player_override: None,
+            player: None,
             columns,
             rows,
             scroll: 0,
@@ -430,6 +445,7 @@ impl App {
     pub fn open_game(&mut self, universe_id: u64) {
         self.detail_universe = Some(universe_id);
         self.servers = None;
+        self.servers_cursor = 0;
         self.servers_error = None;
         self.servers_loading = false;
         self.return_page = self.page;
@@ -451,6 +467,63 @@ impl App {
         self.scroll = 0;
         self.status = format!("loading profile {}", user_id);
         self.spawn(Job::User { user_id, cookie: self.cookie.clone() });
+    }
+
+    /// The server the experience page has selected, once the list is loaded.
+    pub fn selected_server(&self) -> Option<&ServerRow> {
+        let servers = self.servers.as_ref()?;
+        if servers.is_empty() {
+            return None;
+        }
+        servers.get(self.servers_cursor.min(servers.len() - 1))
+    }
+
+    /// Moves the server selection, wrapping at both ends.
+    pub fn move_server(&mut self, delta: i32) {
+        let len = self.servers.as_ref().map(|servers| servers.len()).unwrap_or(0);
+        if len == 0 {
+            return;
+        }
+        let next = (self.servers_cursor as i32 + delta).rem_euclid(len as i32);
+        self.servers_cursor = next as usize;
+    }
+
+    /// Hands the open experience to the official client.
+    ///
+    /// RustBlox can do everything up to the session itself; the last step is a `roblox://` deep
+    /// link, which is the same link the website's Join button uses. The place id comes from the
+    /// chart row when the API reported one, and from `apis.roblox.com` otherwise.
+    pub fn start_play(&mut self) {
+        let universe = match self.detail_universe {
+            Some(universe) => universe,
+            None => {
+                self.status = "open an experience first".to_string();
+                return;
+            }
+        };
+        let server = self.selected_server().map(|server| server.id.clone());
+        let known = self.detail_game().map(|game| (game.name.clone(), game.place_id));
+        if let Some((name, place_id)) = &known {
+            if *place_id != 0 {
+                let launch = Launch::new(name.clone(), *place_id, server);
+                self.status = format!("handing over to Roblox: {}", launch.describe());
+                self.pending_launch = Some(launch);
+                return;
+            }
+        }
+        self.status = "looking up the place id…".to_string();
+        self.spawn(Job::PlaceId { universe_id: universe, cookie: self.cookie.clone() });
+    }
+
+    /// Where the hand-off will go, for the profile and help pages.
+    pub fn player_line(&self) -> String {
+        if let Some(player) = &self.player_override {
+            return format!("{} (--player)", player);
+        }
+        match &self.player {
+            Some(path) => path.clone(),
+            None => launch::not_found(launch::current_os()),
+        }
     }
 
     /// Runs whatever the current cursor points at.
@@ -518,6 +591,10 @@ impl App {
                 Job::User { user_id, cookie } => JobDone::User {
                     user_id,
                     result: data::fetch_user(user_id, cookie.as_deref()),
+                },
+                Job::PlaceId { universe_id, cookie } => JobDone::PlaceId {
+                    universe_id,
+                    result: data::fetch_place_id(universe_id, cookie.as_deref()),
                 },
             };
             let _ = sender.send(done);
@@ -656,12 +733,36 @@ impl App {
                         match result {
                             Ok(servers) => {
                                 self.status = format!("{} public servers", servers.len());
+                                self.servers_cursor = 0;
                                 self.servers = Some(servers);
                                 self.servers_error = None;
                             }
                             Err(error) => {
                                 self.servers_error = Some(error.to_string());
                                 self.servers = Some(Vec::new());
+                            }
+                        }
+                    }
+                }
+                JobDone::PlaceId { universe_id, result } => {
+                    if Some(universe_id) == self.detail_universe {
+                        match result {
+                            Ok(place_id) if place_id != 0 => {
+                                let name = self
+                                    .detail_game()
+                                    .map(|game| game.name.clone())
+                                    .unwrap_or_else(|| "Experience".to_string());
+                                let launch = Launch::new(name, place_id, None);
+                                self.status = format!("handing over to Roblox: {}", launch.describe());
+                                self.pending_launch = Some(launch);
+                            }
+                            Ok(_) => {
+                                self.status =
+                                    "Roblox reports no place for this universe".to_string()
+                            }
+                            Err(error) => {
+                                self.status =
+                                    format!("no place id: {}", short_error(&error.to_string()))
                             }
                         }
                     }
@@ -745,6 +846,9 @@ impl App {
                 _ => {}
             },
             Page::Game => match key {
+                Key::Char('p') => self.start_play(),
+                Key::Up | Key::Char('k') => self.move_server(-1),
+                Key::Down | Key::Char('j') => self.move_server(1),
                 Key::Char('s') | Key::Enter => {
                     self.servers = None;
                     self.servers_loading = false;
@@ -1107,6 +1211,49 @@ mod tests {
         assert!(app.account.is_none());
         assert!(app.account_hint().contains("ROBLOSECURITY"));
         assert_eq!(app.account_line(), "signed out");
+    }
+
+    #[test]
+    fn play_hands_the_selected_server_to_the_official_client() {
+        let mut app = app();
+        app.games[0].place_id = 4242;
+        app.open_game(1);
+        app.servers = Some(vec![
+            ServerRow { id: "srv-1".to_string(), ..ServerRow::default() },
+            ServerRow { id: "srv-2".to_string(), ..ServerRow::default() },
+        ]);
+        app.move_server(1);
+        assert_eq!(app.selected_server().map(|server| server.id.as_str()), Some("srv-2"));
+        app.start_play();
+        let launch = app.pending_launch.clone().expect("a hand-off was queued");
+        assert_eq!(launch.place_id, 4242);
+        assert_eq!(launch.server.as_deref(), Some("srv-2"));
+        assert_eq!(
+            launch.deep_link(),
+            "roblox://experiences/start?placeId=4242&gameInstanceId=srv-2"
+        );
+    }
+
+    #[test]
+    fn play_looks_the_place_id_up_when_the_chart_has_none() {
+        let mut app = app();
+        app.open_game(1);
+        app.start_play();
+        assert!(app.pending_launch.is_none(), "nothing is opened before the id arrives");
+        assert!(app.status.contains("place id"));
+    }
+
+    #[test]
+    fn the_server_cursor_wraps_and_ignores_an_empty_list() {
+        let mut app = app();
+        app.move_server(1);
+        assert_eq!(app.servers_cursor, 0);
+        assert!(app.selected_server().is_none());
+        app.servers = Some(vec![ServerRow::default(), ServerRow::default()]);
+        app.move_server(-1);
+        assert_eq!(app.servers_cursor, 1);
+        app.move_server(1);
+        assert_eq!(app.servers_cursor, 0);
     }
 
     #[test]

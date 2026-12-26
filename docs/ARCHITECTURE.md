@@ -74,6 +74,7 @@ engine:
 | `thumbs.rs` | the image cache: request, decode (`rustblox_codec::decode_png`), draw as half blocks |
 | `theme.rs` | colours, painting, and every width-aware text operation (`fit`, `wrap`, `count`) |
 | `data.rs` | place discovery and lazy loading, plus the Web API models and fetchers |
+| `launch.rs` | the hand-off to the official client: `roblox://` deep links, the platform opener, `--player` |
 | `terminal.rs` | `stty` raw mode, alternate screen, terminal size, escape-sequence decoding |
 | `main.rs` | argument parsing, the event loop, `--still` for CI |
 
@@ -102,6 +103,17 @@ A frame is built like this: the terminal is measured, the viewport is rendered a
 two rows vertically), `to_halfblocks` downsamples it by averaging, and the result is padded to the
 terminal exactly. Nothing is drawn incrementally, so a frame is a pure function of the app state —
 which is why the layout is unit-tested and why `--still` can dump one frame to stdout.
+
+### Where the session lives
+
+`launch.rs` exists because of a boundary the rest of the code keeps: RustBlox can do everything up
+to a session and none of the session itself. Pressing `p` on an experience page records a
+`Launch { place_id, server }` in `App::pending_launch` — the state machine never spawns a process,
+so it stays testable — and the event loop in `main.rs` turns it into the same
+`roblox://experiences/start?placeId=…&gameInstanceId=…` link the website's Join button opens, handed
+to the platform opener (`cmd /C start`, `open`, `xdg-open`, or `--player`). If the handler is
+missing the web form of the link is opened instead. That is a URL and a process spawn, which is
+why it is allowed where the game protocol is not: no binary is inspected, no packet is forged.
 
 Network calls happen on background threads (`std::thread` + `std::sync::mpsc`); the event loop
 polls them and never blocks on a socket, so orbiting a place stays responsive while a game list

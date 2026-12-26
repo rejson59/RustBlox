@@ -203,6 +203,8 @@ impl FriendRow {
 pub struct GameRow {
     /// The universe id, which every other API call wants.
     pub universe_id: u64,
+    /// The start place, i.e. what a `roblox://` deep link needs.
+    pub place_id: u64,
     /// The name.
     pub name: String,
     /// The creator's name.
@@ -379,6 +381,11 @@ pub fn parse_game_list(json: &Json) -> Vec<GameRow> {
             .unwrap_or_default()
             .to_string();
         rows.push(GameRow {
+            place_id: item
+                .i64_at("rootPlaceId")
+                .or_else(|| item.i64_at("placeId"))
+                .unwrap_or(0)
+                .max(0) as u64,
             universe_id: item
                 .i64_at("universeId")
                 .or_else(|| item.i64_at("id"))
@@ -410,6 +417,7 @@ pub fn fetch_games(universe_ids: &[u64], cookie: Option<&str>) -> Result<Vec<Gam
         .into_iter()
         .map(|game| GameRow {
             universe_id: game.universe_id,
+            place_id: game.root_place_id,
             name: game.name,
             creator: game.creator_name,
             playing: game.playing,
@@ -434,6 +442,11 @@ pub fn fetch_servers(universe_id: u64, cookie: Option<&str>) -> Result<Vec<Serve
             fps: server.fps,
         })
         .collect())
+}
+
+/// The start place id of a universe, for the hand-off to the official client.
+pub fn fetch_place_id(universe_id: u64, cookie: Option<&str>) -> Result<u64> {
+    client(cookie).universe_place_id(universe_id)
 }
 
 /// A PNG for a game icon, ready to decode.
@@ -496,6 +509,17 @@ mod tests {
     fn an_unrecognised_response_is_an_empty_list() {
         let json = rustblox_api::json::parse(r#"{"errors":[{"message":"nope"}]}"#).unwrap();
         assert!(parse_game_list(&json).is_empty());
+    }
+
+    #[test]
+    fn the_list_keeps_the_start_place_for_the_hand_off() {
+        let json = rustblox_api::json::parse(
+            r#"{"games":[{"name":"Island","universeId":42,"rootPlaceId":920587237}]}"#,
+        );
+        let rows = parse_game_list(&json);
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].universe_id, 42);
+        assert_eq!(rows[0].place_id, 920587237);
     }
 
     #[test]

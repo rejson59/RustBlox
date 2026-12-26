@@ -21,6 +21,7 @@
 
 mod app;
 mod data;
+mod launch;
 mod pages;
 mod terminal;
 mod theme;
@@ -30,7 +31,7 @@ mod widgets;
 
 use std::io::Write;
 
-use app::{App, Command, Page};
+use app::{short_error, App, Command, Page};
 use terminal::Terminal;
 
 const HELP: &str = "\
@@ -48,6 +49,8 @@ Flags
   --universe <id>      the experience a game page is about
   --user <id>          the profile a user page is about
   --fetch              in --still mode, wait for the network data (charts, icons, servers)
+  --no-launch          never start the official client; print the command instead
+  --player <command>   the program that opens roblox:// links (e.g. sober, vinegar)
   --columns <n>        width for --still (default: 100)
   --rows <n>           height for --still (default: 32)
   --offline            never touch the network
@@ -61,6 +64,7 @@ Keys
   /                    search the places and the charts
   r                    reload the charts
   s                    reload a server list
+  p                    play: hand the experience to the installed Roblox client
   + / -                zoom the place viewport
   t / l                toggle the texture / the shading
   c                    reset the camera
@@ -84,6 +88,8 @@ struct Options {
     user: Option<u64>,
     fetch: bool,
     offline: bool,
+    no_launch: bool,
+    player: Option<String>,
 }
 
 fn main() {
@@ -127,6 +133,8 @@ fn parse(args: &[String]) -> Result<Option<Options>, String> {
         user: None,
         fetch: false,
         offline: false,
+        no_launch: false,
+        player: None,
     };
     let mut index = 0;
     while index < args.len() {
@@ -153,6 +161,8 @@ fn parse(args: &[String]) -> Result<Option<Options>, String> {
             "--still" => options.still = true,
             "--fetch" => options.fetch = true,
             "--offline" => options.offline = true,
+            "--no-launch" => options.no_launch = true,
+            "--player" => options.player = Some(value("--player")?),
             "--place" => options.place = Some(value("--place")?),
             "--cookie" => options.cookie = Some(value("--cookie")?),
             "--columns" => {
@@ -191,6 +201,8 @@ fn parse(args: &[String]) -> Result<Option<Options>, String> {
 fn build(options: &Options, columns: u32, rows: u32) -> App {
     let cookie = if options.offline { None } else { options.cookie.clone() };
     let mut app = App::new(cookie, columns, rows);
+    app.player_override = options.player.clone();
+    app.player = options.player.clone().or_else(launch::player_path);
     if let Some(path) = &options.place {
         let name = path
             .rsplit('/')
@@ -281,6 +293,41 @@ fn wait_for_jobs(app: &mut App) {
     }
 }
 
+/// Performs a hand-off the app asked for: `roblox://` first, the web link as a fallback.
+///
+/// The state machine only records *what* to open ([`App::pending_launch`]); spawning a process is
+/// the event loop's job, which is what keeps `app.rs` free of side effects and testable.
+fn perform_launch(app: &mut App, options: &Options) {
+    let target = match app.pending_launch.take() {
+        Some(target) => target,
+        None => return,
+    };
+    let os = launch::current_os();
+    let player = app.player_override.clone();
+    let message = if options.no_launch {
+        format!(
+            "no-launch: would run {}",
+            launch::describe_command(&target, os, player.as_deref())
+        )
+    } else {
+        match launch::open(&target, os, player.as_deref()) {
+            Ok(link) => format!("opened {}", link),
+            Err(error) => match launch::open_web(&target, os, player.as_deref()) {
+                Ok(link) => format!(
+                    "opened {} (the roblox:// handler failed: {})",
+                    link,
+                    short_error(&error.to_string())
+                ),
+                Err(second) => format!(
+                    "could not launch: {}",
+                    short_error(&second.to_string())
+                ),
+            },
+        }
+    };
+    app.status = message;
+}
+
 /// The interactive client.
 fn run_interactive(options: &Options) -> rustblox_core::Result<()> {
     let (columns, rows) = terminal::size();
@@ -307,6 +354,7 @@ fn run_interactive(options: &Options) -> rustblox_core::Result<()> {
         }
 
         app.poll();
+        perform_launch(&mut app, options);
         let started = std::time::Instant::now();
         let text = view::frame(&mut app);
         app.frame_ms = started.elapsed().as_millis();
@@ -375,6 +423,9 @@ mod tests {
             "--universe",
             "9",
             "--user=7",
+            "--player",
+            "sober",
+            "--no-launch",
         ]);
         let options = parse(&args).unwrap().unwrap();
         assert_eq!(options.place.as_deref(), Some("a.rbxlx"));
@@ -387,6 +438,8 @@ mod tests {
         assert_eq!(options.universe, Some(9));
         assert_eq!(options.user, Some(7));
         assert!(!options.offline);
+        assert!(options.no_launch);
+        assert_eq!(options.player.as_deref(), Some("sober"));
     }
 
     #[test]
@@ -446,6 +499,8 @@ mod tests {
             user: None,
             fetch: false,
             offline: true,
+            no_launch: true,
+            player: None,
         };
         let mut app = build(&options, 60, 20);
         app.page = page_from_name(&options.page).unwrap();
@@ -468,6 +523,8 @@ mod tests {
             user: None,
             fetch: false,
             offline: true,
+            no_launch: true,
+            player: None,
         };
         let app = build(&options, 80, 24);
         assert_eq!(app.places.len(), 1);

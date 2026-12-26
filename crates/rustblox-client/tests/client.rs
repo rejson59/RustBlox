@@ -143,6 +143,19 @@ fn the_detail_pages_take_an_id() {
 }
 
 #[test]
+fn the_experience_page_shows_the_hand_off() {
+    let output = run(&[
+        "--still", "--offline", "--no-launch", "--page", "game", "--universe", "1", "--columns",
+        "90", "--rows", "30",
+    ]);
+    assert!(output.status.success());
+    let text = stdout(&output);
+    assert!(text.contains("in the official client"), "{}", text);
+    assert!(text.contains("roblox://"), "{}", text);
+    assert!(text.contains("roblox app"), "{}", text);
+}
+
+#[test]
 fn unknown_flags_and_pages_are_rejected() {
     let output = run(&["--not-a-flag"]);
     assert!(!output.status.success());

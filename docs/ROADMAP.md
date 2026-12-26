@@ -45,8 +45,16 @@ page, the way the real one has:
   terminal width; `view.rs` scrolls a window over them to keep the cursor visible. Every widget is
   measured in visible cells, so a frame is exactly `columns × rows` — asserted in unit tests and in
   CI via `--still --page <name>`.
+* **The hand-off.** `p` on an experience page (with `↑`/`↓` picking one of its public servers)
+  opens that experience in the official Roblox client through the website's own
+  `roblox://experiences/start?placeId=…&gameInstanceId=…` link, falling back to the
+  `roblox.com/games/start` form when no handler is registered. `--player` chooses the opener,
+  `--no-launch` prints the command instead. RustBlox covers everything up to the session; the
+  session stays with the client that is allowed to run it.
 * **An event loop that repaints by itself.** A 100 ms keyboard timeout (`stty min 0 time 1`) means
   a thumbnail or a chart arriving in the background appears without waiting for a key press.
+
+* Not done, on purpose: speaking the game protocol. See the note at the bottom of this file.
 
 ## v0.4 — closer to the engine
 
@@ -69,8 +77,8 @@ calls. What is left is the interactive half:
 
 * Presence and notifications: who is in a game right now, the notification tray, a badge on the
   Friends tab.
-* Share links and "copy join link" on an experience page, and a place-file picker when the
-  experience matches something on disk.
+* Share links on an experience page (the join hand-off itself landed in v0.3), and a place-file
+  picker when the experience matches something on disk.
 * The CSRF token dance for `POST` requests (`XSRF-TOKEN` cookie + `X-CSRF-TOKEN` header) so the
   client can authenticate, log out and edit account settings for real.
 * Open Cloud consoles: DataStore browser, Messaging Service publisher, asset uploads.

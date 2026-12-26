@@ -231,6 +231,21 @@ impl Client {
         Ok(universe.max(0) as u64)
     }
 
+    /// The start place of a universe, which is what a `roblox://` deep link needs.
+    ///
+    /// `apis.roblox.com/universes/v1/universes/{id}/placeId` is public and needs no cookie; the
+    /// website uses the same call before it can build a Join link.
+    pub fn universe_place_id(&self, universe_id: u64) -> Result<u64> {
+        let json = self.get_json(format!(
+            "{}/universes/v1/universes/{}/placeId",
+            APIS_API, universe_id
+        ))?;
+        let place = json
+            .i64_at("placeId")
+            .ok_or_else(|| Error::new("no placeId in the response"))?;
+        Ok(place.max(0) as u64)
+    }
+
     /// Game details for a list of universes.
     pub fn games(&self, universe_ids: &[u64]) -> Result<Vec<Game>> {
         if universe_ids.is_empty() {
