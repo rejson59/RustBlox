@@ -206,8 +206,12 @@ every frame to exactly its height, which is what lets `--still` be checked in CI
 RustBlox is fast where it is *ours*, and it says so where it is not:
 
 * **Startup.** No web view, no JavaScript, no engine boot: the first frame is drawn as soon as the
-  terminal is measured, and the terminal is drawn from `std` alone. Charts, icons and avatars arrive
-  on background threads and appear without a key press.
+  terminal is measured, and **no place file is parsed before it** — the shelf says "loading…" and
+  one file is read per poll, the selected one first, so a folder full of 500 MB places cannot delay
+  the window. Charts, icons and avatars arrive on background threads and appear without a key press.
+* **Idle costs nothing.** The event loop only repaints when something changed (a key, a fetch, a
+  resize), and the 3D viewport is re-rasterised only when the camera, the scene or the window size
+  actually differs — an idle client renders nothing at all.
 * **The launch.** A card already carries its `placeId` (the chart API returns it), so pressing Play
   spawns the official client with **no extra network round trip**; when the row lacks the id, one
   lookup is made and remembered for the next time.

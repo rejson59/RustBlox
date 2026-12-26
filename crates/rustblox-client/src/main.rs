@@ -272,6 +272,9 @@ fn run_still(options: &Options, settings: &config::Config) -> rustblox_core::Res
         app.detail_user = Some(user);
     }
 
+    // A still frame is a dump, not a session: parse the places so the numbers in it are real.
+    while app.load_one_place() {}
+
     if options.fetch && !options.offline {
         app.start_account_fetch();
         app.start_games_fetch();
@@ -336,6 +339,7 @@ fn perform_launch(app: &mut App, options: &Options) {
             }
         };
         app.status = message;
+        app.dirty = true;
     }
     let target = match app.pending_launch.take() {
         Some(target) => target,
@@ -422,12 +426,23 @@ fn run_interactive(options: &Options, settings: config::Config) -> rustblox_core
     let mut was_welcome = app.welcome;
     let mut stdout = std::io::stdout();
 
+    // Paint once before polling anything: the window appears immediately, and whatever the network
+    // or the disk have to say shows up in the frames after it.
+    let started = std::time::Instant::now();
+    let text = view::frame(&mut app);
+    app.frame_ms = started.elapsed().as_millis();
+    stdout.write_all(text.as_bytes())?;
+    stdout.write_all(b"\x1b[0m")?;
+    stdout.flush()?;
+
     loop {
         let (columns, rows) = terminal::size();
+        let mut resized = false;
         if (columns, rows) != previous_size && columns > 0 && rows > 0 {
             app.columns = columns;
             app.rows = rows;
             previous_size = (columns, rows);
+            resized = true;
         }
 
         app.poll();
@@ -437,13 +452,17 @@ fn run_interactive(options: &Options, settings: config::Config) -> rustblox_core
             was_welcome = false;
             save_settings(&app, &settings);
         }
-        let started = std::time::Instant::now();
-        let text = view::frame(&mut app);
-        app.frame_ms = started.elapsed().as_millis();
+        // Only paint when something actually changed: an idle client draws nothing, which is
+        // what keeps a terminal window from burning a core just by being open.
+        if resized || app.dirty {
+            let started = std::time::Instant::now();
+            let text = view::frame(&mut app);
+            app.frame_ms = started.elapsed().as_millis();
 
-        stdout.write_all(text.as_bytes())?;
-        stdout.write_all(b"\x1b[0m")?;
-        stdout.flush()?;
+            stdout.write_all(text.as_bytes())?;
+            stdout.write_all(b"\x1b[0m")?;
+            stdout.flush()?;
+        }
 
         let keys = if terminal.is_raw() {
             terminal::read_keys_poll()?

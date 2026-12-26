@@ -474,6 +474,14 @@ mod tests {
     }
 
     #[test]
+    fn a_place_starts_unloaded_and_remembers_its_failure() {
+        let mut place = PlaceEntry::new("missing", "definitely-not-a-file.rbxlx");
+        assert!(place.is_unloaded(), "nothing has been read yet");
+        place.ensure_loaded();
+        assert!(!place.is_unloaded(), "a failure is remembered, not retried");
+    }
+
+    #[test]
     fn parses_the_site_game_list_shape() {
         let json = rustblox_api::json::parse(
             r#"{"games":[{"name":"Island","universeId":42,"playerCount":900,"creator":{"name":"Someone"},

@@ -23,7 +23,29 @@ pub fn frame(app: &mut App) -> String {
     output.push_str(&footer(app));
     // Erase anything left over from a larger previous frame.
     output.push_str("\x1b[J");
+    app.dirty = false;
     output
+}
+
+/// Everything the viewport's pixels depend on, as one number.
+///
+/// Rendering is the expensive part of a frame, and an idle client (or one where only the cursor
+/// moved) does not change the camera at all, so the previous image is reused instead of being
+/// rasterised again.
+fn viewport_key(app: &App, width: u32, height: u32) -> u64 {
+    let mut key = app.open_place as u64;
+    for part in [
+        app.orbit.yaw.to_bits() as u64,
+        app.orbit.pitch.to_bits() as u64,
+        app.orbit.distance.map(|distance| distance.to_bits() as u64).unwrap_or(0),
+        u64::from(app.orbit.shading),
+        u64::from(app.orbit.textured),
+        u64::from(width),
+        u64::from(height),
+    ] {
+        key = key.wrapping_mul(0x0000_0100_0000_01b3).wrapping_add(part);
+    }
+    key
 }
 
 /// The line with the wordmark and the tabs.
@@ -180,15 +202,26 @@ fn place_body(app: &mut App, rows: usize) -> String {
     let width = (columns * 2).clamp(16, 1920);
     let height = (viewport_rows * 4).clamp(8, 1080);
 
-    let mut lines: Vec<String> = Vec::new();
-    if let Some(options) = app.render_options(width, height) {
-        let index = app.open_place;
-        if let Some(scene) = app.places.get(index).and_then(|place| place.scene()) {
-            let image = render(scene, &options);
-            lines = to_halfblocks(&image, columns)
-                .lines()
-                .map(|line| line.to_string())
-                .collect();
+    let key = viewport_key(app, width, height);
+    let mut lines: Vec<String> = if app.viewport_key == Some(key) && !app.viewport_lines.is_empty() {
+        // Nothing about the camera or the scene changed: reuse the image that was already drawn.
+        app.viewport_lines.clone()
+    } else {
+        Vec::new()
+    };
+    let reused = !lines.is_empty();
+    if !reused {
+        if let Some(options) = app.render_options(width, height) {
+            let index = app.open_place;
+            if let Some(scene) = app.places.get(index).and_then(|place| place.scene()) {
+                let image = render(scene, &options);
+                lines = to_halfblocks(&image, columns)
+                    .lines()
+                    .map(|line| line.to_string())
+                    .collect();
+                app.viewport_key = Some(key);
+                app.viewport_lines = lines.clone();
+            }
         }
     }
     lines.resize(viewport_rows as usize, String::new());
@@ -373,6 +406,28 @@ mod tests {
         let text = frame(&mut app);
         assert!(app.scroll > 0, "the body should have scrolled, got {}", app.scroll);
         assert!(text.contains(" of "), "the footer should say where we are: {}", text);
+    }
+
+    #[test]
+    fn an_idle_frame_reuses_the_viewport_instead_of_rendering_it_again() {
+        let mut app = busy_app(90, 24);
+        app.page = Page::Place;
+        app.open_place = 0;
+        frame(&mut app);
+        let key = app.viewport_key.expect("the first frame renders");
+        assert!(!app.viewport_lines.is_empty());
+        assert!(!app.dirty, "drawing clears the dirty flag");
+
+        // Same camera: the cached lines are still there, untouched.
+        let lines = app.viewport_lines.clone();
+        frame(&mut app);
+        assert_eq!(app.viewport_key, Some(key));
+        assert_eq!(app.viewport_lines, lines);
+
+        // Turning the camera invalidates the cache.
+        app.orbit.rotate(12.0, 0.0);
+        frame(&mut app);
+        assert_ne!(app.viewport_key, Some(key));
     }
 
     #[test]

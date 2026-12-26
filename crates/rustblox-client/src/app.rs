@@ -241,6 +241,12 @@ pub struct App {
     pub frame_ms: u128,
     /// Whether the one-time welcome card is on screen.
     pub welcome: bool,
+    /// Whether the frame has to be repainted; cleared by [`crate::view::frame`].
+    pub dirty: bool,
+    /// The camera/scene key the cached viewport was rendered for.
+    pub viewport_key: Option<u64>,
+    /// The last rendered viewport, reused when nothing about it changed.
+    pub viewport_lines: Vec<String>,
     /// Whether the client should keep running.
     pub running: bool,
     cookie: Option<String>,
@@ -251,11 +257,9 @@ pub struct App {
 impl App {
     /// A fresh client, optionally with a `.ROBLOSECURITY` cookie.
     pub fn new(cookie: Option<String>, columns: u32, rows: u32) -> App {
-        let mut places = data::discover();
-        // The shelf shows numbers, so the (small) bundled places are loaded up front.
-        for place in places.iter_mut().take(24) {
-            place.ensure_loaded();
-        }
+        // Nothing is parsed before the first frame: the shelf says "loading…" and the files are
+        // read one per poll, selected place first, so the window appears immediately.
+        let places = data::discover();
         let (sender, receiver) = mpsc::channel();
         let status = if places.is_empty() {
             "no place files found — pass --place <file> to open one".to_string()
@@ -303,6 +307,9 @@ impl App {
             scroll_note: String::new(),
             frame_ms: 0,
             welcome: false,
+            dirty: true,
+            viewport_key: None,
+            viewport_lines: Vec::new(),
             running: true,
             cookie,
             sender,
@@ -728,6 +735,24 @@ impl App {
         }
     }
 
+    /// Reads at most one place file, starting with the one the viewport would show.
+    ///
+    /// Returns whether anything was read, so a caller can tell whether the frame changed.
+    pub fn load_one_place(&mut self) -> bool {
+        let count = self.places.len();
+        if count == 0 {
+            return false;
+        }
+        for offset in 0..count {
+            let index = (self.open_place + offset) % count;
+            if self.places[index].is_unloaded() {
+                self.places[index].ensure_loaded();
+                return true;
+            }
+        }
+        false
+    }
+
     /// Collects finished background work without blocking.
     pub fn poll(&mut self) {
         while let Ok(done) = self.receiver.try_recv() {
@@ -759,8 +784,14 @@ impl App {
                         }
                     }
                 }
-                JobDone::GameIcon { universe_id, result } => self.thumbs.insert_game(universe_id, result),
-                JobDone::UserIcon { user_id, result } => self.thumbs.insert_user(user_id, result),
+                JobDone::GameIcon { universe_id, result } => {
+                    self.dirty = true;
+                    self.thumbs.insert_game(universe_id, result)
+                }
+                JobDone::UserIcon { user_id, result } => {
+                    self.dirty = true;
+                    self.thumbs.insert_user(user_id, result)
+                }
                 JobDone::Servers { universe_id, result } => {
                     if Some(universe_id) == self.detail_universe {
                         self.servers_loading = false;
@@ -825,6 +856,10 @@ impl App {
                 }
             }
         }
+        // Anything that arrived changes the picture, and so does a freshly parsed place.
+        if self.load_one_place() {
+            self.dirty = true;
+        }
         self.request_visible_thumbs();
     }
 
@@ -834,6 +869,7 @@ impl App {
 
     /// Handles one key press.
     pub fn handle(&mut self, key: Key) -> Command {
+        self.dirty = true;
         if key == Key::Char('\u{3}') {
             self.running = false;
             return Command::Quit;
@@ -1348,6 +1384,29 @@ mod tests {
         assert_eq!(app.servers_cursor, 1);
         app.move_server(1);
         assert_eq!(app.servers_cursor, 0);
+    }
+
+    #[test]
+    fn nothing_is_parsed_before_the_first_frame() {
+        let app = App::new(None, 100, 30);
+        assert!(
+            app.places.iter().all(|place| place.is_unloaded()),
+            "the window must not wait for place files"
+        );
+        assert!(app.dirty, "the first frame has to be drawn");
+
+        let mut app = App::new(None, 100, 30);
+        let read = app.load_one_place();
+        assert_eq!(read, app.places.len() > 0, "one file per call, if there is one");
+        assert!(app.dirty || app.places.is_empty());
+    }
+
+    #[test]
+    fn a_key_press_marks_the_frame_dirty() {
+        let mut app = app();
+        app.dirty = false;
+        app.handle(Key::Char('j'));
+        assert!(app.dirty);
     }
 
     #[test]

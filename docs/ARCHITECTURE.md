@@ -99,6 +99,13 @@ Images are fetched on worker threads, cached in `Thumbs`, and drawn the moment t
 `thumbs::blocks`, which averages the top and bottom half of each cell separately. A card whose
 icon has not arrived draws a placeholder derived from the universe id, so the grid never reflows.
 
+Two rules keep the event loop cheap. `App::dirty` is set by every key press, every finished fetch
+and every freshly parsed place, and `view::frame` clears it: `main` only writes a frame when it is
+set, or after a resize. Inside the frame, `view::viewport_key` hashes the open place, the camera, the
+toggles and the pixel size; while the hash matches, the previous half-block image is reused instead
+of being rasterised again. Place files are parsed lazily — one per `poll`, the selected one first —
+so nothing on disk can delay the first frame.
+
 A frame is built like this: the terminal is measured, the viewport is rendered at
 `2 × columns × 4 × rows` pixels (two pixels per character cell horizontally because `▀` stacks
 two rows vertically), `to_halfblocks` downsamples it by averaging, and the result is padded to the

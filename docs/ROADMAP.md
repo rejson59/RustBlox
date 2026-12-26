@@ -54,6 +54,9 @@ page, the way the real one has:
 * **A first run that explains itself.** One welcome card with the six keys that matter, then six
   remembered settings in `~/.config/rustblox/client.conf`: card dismissed, last tab, `--player`.
   `1`–`5` jump straight to a tab, and `?` is always the full list.
+* **Speed where it is ours to have.** Nothing is parsed before the first frame (places load one per
+  poll, selected first), the loop repaints only when something changed, and the viewport is cached
+  against a camera/scene hash — an idle client costs no CPU.
 * **An event loop that repaints by itself.** A 100 ms keyboard timeout (`stty min 0 time 1`) means
   a thumbnail or a chart arriving in the background appears without waiting for a key press.
 
