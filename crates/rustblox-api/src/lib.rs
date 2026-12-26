@@ -376,7 +376,7 @@ pub fn url_encode(text: &str) -> String {
     let mut encoded = String::with_capacity(text.len());
     for byte in text.bytes() {
         let safe = byte.is_ascii_alphanumeric()
-            || matches!(byte, b'-' | b'_' | b'.' | b'~' | b'='/');
+            || matches!(byte, b'-' | b'_' | b'.' | b'~' | b'/');
         if safe {
             encoded.push(byte as char);
         } else {
