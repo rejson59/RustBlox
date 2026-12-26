@@ -42,7 +42,7 @@ jobs:
         continue-on-error: true
         run: |
           set -o pipefail
-          cargo build --workspace --all-targets 2>&1 | tee /tmp/build.log
+          cargo build --workspace --all-targets --color=never 2>&1 | tee /tmp/build.log
 
       - name: Report the build log
         if: steps.build.outcome == 'failure'
@@ -53,7 +53,7 @@ jobs:
             echo "### Build failed on ${{ matrix.os }}"
             echo
             echo '```'
-            grep -E "^(error|warning)" -A 8 /tmp/build.log | head -n 600 || true
+            grep -E "error|warning" -A 8 /tmp/build.log | head -n 600 || tail -n 120 /tmp/build.log
             echo '```'
           } > /tmp/comment.md
           gh api -X POST "repos/${{ github.repository }}/commits/${{ github.sha }}/comments" \
@@ -68,7 +68,7 @@ jobs:
         continue-on-error: true
         run: |
           set -o pipefail
-          cargo test --workspace 2>&1 | tee /tmp/test.log
+          cargo test --workspace --color=never 2>&1 | tee /tmp/test.log
 
       - name: Report the test log
         if: steps.test.outcome == 'failure'
@@ -99,7 +99,7 @@ jobs:
         continue-on-error: true
         run: |
           set -o pipefail
-          cargo build --workspace --release 2>&1 | tee /tmp/release.log
+          cargo build --workspace --release --color=never 2>&1 | tee /tmp/release.log
 
       - name: Report the release log
         if: steps.release.outcome == 'failure'
@@ -110,7 +110,7 @@ jobs:
             echo "### Release build failed on ${{ matrix.os }}"
             echo
             echo '```'
-            grep -E "(^error|^warning|error\[)" -A 8 /tmp/release.log | head -n 400 || tail -n 120 /tmp/release.log
+            grep -E "error|warning" -A 8 /tmp/release.log | head -n 400 || tail -n 120 /tmp/release.log
             echo '```'
           } > /tmp/release-comment.md
           gh api -X POST "repos/${{ github.repository }}/commits/${{ github.sha }}/comments" \
