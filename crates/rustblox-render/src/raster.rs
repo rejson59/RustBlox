@@ -381,6 +381,9 @@ mod tests {
         ));
         let textured = render(&scene, &options);
 
+        // The triangles are shaded by the same amount in both renders, so a white texel leaves
+        // the pixel alone and a black one takes it almost to zero. Compare against the flat
+        // render instead of fixed numbers, which depend on the light.
         let mut bright = 0;
         let mut dark = 0;
         for y in 20..44 {
@@ -388,9 +391,9 @@ mod tests {
                 let (r, _, _) = textured.pixel(x, y);
                 let (flat_r, _, _) = flat.pixel(x, y);
                 assert!(r <= flat_r, "a texture can only darken a part");
-                if r > 180 {
+                if r + 6 >= flat_r {
                     bright += 1;
-                } else if r < 60 {
+                } else if r * 4 <= flat_r {
                     dark += 1;
                 }
             }
