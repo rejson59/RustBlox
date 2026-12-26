@@ -235,9 +235,10 @@ mod tests {
 
     fn busy_app(columns: u32, rows: u32) -> App {
         let mut app = App::new(None, columns, rows);
+        // Absolute paths: the unit tests run with the crate directory as their working directory.
         app.places = vec![
-            PlaceEntry::new("baseplate", "examples/baseplate.rbxlx"),
-            PlaceEntry::new("showcase", "examples/showcase.rbxlx"),
+            PlaceEntry::new("baseplate", concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/baseplate.rbxlx")),
+            PlaceEntry::new("showcase", concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/showcase.rbxlx")),
         ];
         app.games = (0..6)
             .map(|index| GameRow {
@@ -332,8 +333,9 @@ mod tests {
     fn the_body_scrolls_to_keep_the_cursor_visible() {
         let mut app = busy_app(100, 16);
         app.page = Page::Discover;
-        // Six cards over three columns is two card rows of ten lines each: more than the body.
-        app.discover_cursor = 3;
+        // Six cards, four per row at this width, are two card rows of ten lines each — more than
+        // the twelve-line body, so selecting the second row has to scroll.
+        app.discover_cursor = 4;
         let text = frame(&mut app);
         assert!(app.scroll > 0, "the body should have scrolled, got {}", app.scroll);
         assert!(text.contains(" of "), "the footer should say where we are: {}", text);

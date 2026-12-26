@@ -458,7 +458,7 @@ mod tests {
     #[test]
     fn a_place_on_the_command_line_opens_into_the_viewport() {
         let options = Options {
-            place: Some("examples/showcase.rbxlx".to_string()),
+            place: Some(concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/showcase.rbxlx").to_string()),
             cookie: None,
             still: true,
             columns: 80,

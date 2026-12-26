@@ -82,10 +82,18 @@ impl PlaceEntry {
 }
 
 /// Finds the places shipped with the repository and any `.rbxlx`/`.rbxl` next to the binary.
+///
+/// The scan is relative to the current directory, which is where a user would keep their own
+/// places. When it finds nothing — running the binary from somewhere else, or from a crate
+/// subdirectory — the examples that were shipped with the source tree are used instead, so the
+/// home page is never mysteriously empty during development.
 pub fn discover() -> Vec<PlaceEntry> {
     let mut paths: Vec<String> = Vec::new();
     for directory in ["examples", "places", "."] {
         collect(directory, 1, &mut paths);
+    }
+    if paths.is_empty() {
+        collect(concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples"), 0, &mut paths);
     }
     paths.sort();
     paths.dedup();
