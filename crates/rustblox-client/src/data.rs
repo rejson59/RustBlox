@@ -528,7 +528,8 @@ mod tests {
     fn the_list_keeps_the_start_place_for_the_hand_off() {
         let json = rustblox_api::json::parse(
             r#"{"games":[{"name":"Island","universeId":42,"rootPlaceId":920587237}]}"#,
-        );
+        )
+        .unwrap();
         let rows = parse_game_list(&json);
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].universe_id, 42);
