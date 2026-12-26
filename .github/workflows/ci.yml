@@ -9,6 +9,11 @@ env:
   CARGO_TERM_COLOR: always
   RUST_BACKTRACE: 1
 
+# The build step reports its own errors back as a commit comment, so a failure can be diagnosed
+# without downloading the job log.
+permissions:
+  contents: write
+
 jobs:
   test:
     name: test (${{ matrix.os }})
@@ -33,7 +38,28 @@ jobs:
         run: cargo fmt --all -- --check
 
       - name: Build
-        run: cargo build --workspace --all-targets
+        id: build
+        continue-on-error: true
+        run: cargo build --workspace --all-targets 2>&1 | tee /tmp/build.log
+
+      - name: Report the build log
+        if: steps.build.outcome == 'failure'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          {
+            echo "### Build failed on ${{ matrix.os }}"
+            echo
+            echo '```'
+            grep -E "^(error|warning)" -A 8 /tmp/build.log | head -n 600 || true
+            echo '```'
+          } > /tmp/comment.md
+          gh api -X POST "repos/${{ github.repository }}/commits/${{ github.sha }}/comments" \
+            -F body=@/tmp/comment.md > /dev/null || echo "could not post the comment"
+
+      - name: Fail the job if the build failed
+        if: steps.build.outcome == 'failure'
+        run: exit 1
 
       - name: Test
         run: cargo test --workspace
