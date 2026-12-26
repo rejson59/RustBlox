@@ -5,7 +5,8 @@
 //! break the client — an unreadable or nonsense file simply means the defaults.
 //!
 //! What is stored is only what a person would be annoyed to set twice: whether the welcome card
-//! has been seen, which tab was open last, and the `--player` command used for the hand-off.
+//! has been seen, which tab was open last, the `--player` command used for the hand-off, and the
+//! handful of switches the Settings page offers.
 
 use std::path::PathBuf;
 
@@ -22,6 +23,12 @@ pub struct Config {
     pub player: Option<String>,
     /// Games launched from the client, newest first, as `(place_id, name)`.
     pub recent: Vec<(u64, String)>,
+    /// Whether thumbnails are downloaded, or `None` for the default (on).
+    pub icons: Option<bool>,
+    /// Whether the viewport starts with shading on, or `None` for the default (on).
+    pub shading: Option<bool>,
+    /// Whether the viewport starts with the checkerboard texture on, or `None` (off).
+    pub texture: Option<bool>,
 }
 
 impl Default for Config {
@@ -31,6 +38,9 @@ impl Default for Config {
             last_tab: "home".to_string(),
             player: None,
             recent: Vec::new(),
+            icons: None,
+            shading: None,
+            texture: None,
         }
     }
 }
@@ -55,6 +65,9 @@ impl Config {
                 "last_tab" if !value.is_empty() => config.last_tab = value.to_lowercase(),
                 "player" if !value.is_empty() => config.player = Some(value.to_string()),
                 "recent" => config.recent = parse_recent(value),
+                "icons" => config.icons = parse_flag(value),
+                "shading" => config.shading = parse_flag(value),
+                "texture" => config.texture = parse_flag(value),
                 _ => {}
             }
         }
@@ -69,6 +82,15 @@ impl Config {
         text.push_str(&format!("last_tab = {}\n", self.last_tab));
         if let Some(player) = &self.player {
             text.push_str(&format!("player = {}\n", player));
+        }
+        for (key, value) in [
+            ("icons", self.icons),
+            ("shading", self.shading),
+            ("texture", self.texture),
+        ] {
+            if let Some(value) = value {
+                text.push_str(&format!("{} = {}\n", key, if value { "on" } else { "off" }));
+            }
         }
         if !self.recent.is_empty() {
             let items: Vec<String> = self
@@ -139,6 +161,15 @@ impl Config {
     }
 }
 
+/// Reads an on/off switch, returning `None` for anything that is neither.
+fn parse_flag(value: &str) -> Option<bool> {
+    match value.trim().to_lowercase().as_str() {
+        "on" | "true" | "yes" | "1" => Some(true),
+        "off" | "false" | "no" | "0" => Some(false),
+        _ => None,
+    }
+}
+
 /// Reads the `recent` line: `placeId:name|placeId:name`, newest first.
 fn parse_recent(value: &str) -> Vec<(u64, String)> {
     value
@@ -173,10 +204,15 @@ mod tests {
             last_tab: "friends".to_string(),
             player: Some("sober".to_string()),
             recent: Vec::new(),
+            icons: Some(false),
+            shading: Some(true),
+            texture: Some(false),
         };
         let text = config.render();
         assert_eq!(Config::parse(&text), config);
         assert!(text.contains("player = sober"));
+        assert!(text.contains("icons = off"));
+        assert!(text.contains("shading = on"));
     }
 
     #[test]
@@ -217,6 +253,17 @@ mod tests {
     }
 
     #[test]
+    fn the_switches_are_optional_and_round_trip_as_on_off() {
+        // Absent means "the default", so a settings file written by an older client still works.
+        assert_eq!(Config::parse("").icons, None);
+        assert_eq!(Config::parse("icons = on").icons, Some(true));
+        assert_eq!(Config::parse("icons = OFF").icons, Some(false));
+        assert_eq!(Config::parse("icons = maybe").icons, None);
+        let config = Config { icons: Some(true), ..Config::default() };
+        assert_eq!(Config::parse(&config.render()), config);
+    }
+
+    #[test]
     fn the_environment_can_point_at_a_file_and_the_round_trip_works() {
         // One test, not two: they would otherwise race over the same environment variable.
         let directory = std::env::temp_dir().join(format!("rustblox-config-{}", std::process::id()));
@@ -229,6 +276,7 @@ mod tests {
             last_tab: "profile".to_string(),
             player: Some("sober".to_string()),
             recent: vec![(9, "Island".to_string())],
+            ..Config::default()
         };
         config.save().expect("the config directory is writable");
         assert_eq!(Config::load(), config);

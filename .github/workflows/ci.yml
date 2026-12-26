@@ -185,7 +185,7 @@ jobs:
           ./target/release/rustblox-client --still --offline --columns 90 --rows 30 > "$RUNNER_TEMP/home.txt"
           ./target/release/rustblox-client --still --offline --place examples/showcase.rbxlx --columns 80 --rows 24 > "$RUNNER_TEMP/place.txt"
           ./target/release/rustblox-client --still --offline --page help > "$RUNNER_TEMP/help.txt"
-          for page in home discover avatar friends profile game user; do
+          for page in home discover avatar friends profile settings game user; do
             ./target/release/rustblox-client --still --offline --page "$page" --columns 64 --rows 18 > "$RUNNER_TEMP/$page.txt"
             test -s "$RUNNER_TEMP/$page.txt"
           done

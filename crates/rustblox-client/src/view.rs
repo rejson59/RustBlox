@@ -351,6 +351,7 @@ mod tests {
             Page::Friends,
             Page::Profile,
             Page::Help,
+            Page::Settings,
         ] {
             app.page = page;
             let text = frame(&mut app);

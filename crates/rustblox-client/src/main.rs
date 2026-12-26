@@ -45,7 +45,8 @@ Flags
   --cookie <value>     .ROBLOSECURITY cookie (default: $ROBLOSECURITY)
   --still              print one frame and exit (used by CI and screenshots)
   --page <name>        which page --still draws: home, discover, avatar, friends,
-                       profile, game, user, help, place (default: home, or place with --place)
+                       profile, game, user, help, settings, place
+                       (default: home, or place with --place)
   --screen <name>      the same as --page (kept for older scripts)
   --universe <id>      the experience a game page is about
   --user <id>          the profile a user page is about
@@ -69,6 +70,7 @@ Keys
   s                    reload a server list
   p / Enter            play: hand the experience to the installed Roblox client
   o                    open the experience's page on roblox.com, in the browser
+  ,                    the settings: thumbnails, shading, texture, player command
   + / -                zoom the place viewport
   t / l                toggle the texture / the shading
   c                    reset the camera
@@ -221,6 +223,9 @@ fn build(options: &Options, settings: &config::Config, columns: u32, rows: u32) 
     app.player_override = player.clone();
     app.player = player.or_else(launch::player_path);
     app.recent = settings.recent.clone();
+    app.thumbnails = settings.icons.unwrap_or(true);
+    app.orbit.shading = settings.shading.unwrap_or(true);
+    app.orbit.textured = settings.texture.unwrap_or(false);
     app.welcome = !settings.welcome_seen && !options.still;
     // Reopen the tab that was open last time, unless the command line said otherwise.
     if !options.still && options.page.is_empty() && options.place.is_none() {
@@ -302,6 +307,7 @@ fn page_from_name(name: &str) -> Option<Page> {
         "game" | "experience" => Some(Page::Game),
         "user" => Some(Page::User),
         "help" | "keys" => Some(Page::Help),
+        "settings" | "config" => Some(Page::Settings),
         "place" | "places" => Some(Page::Place),
         _ => None,
     }
@@ -393,7 +399,8 @@ fn prewarm(app: &App) {
 /// Failing to save is not worth interrupting anyone over — the client works fine with defaults.
 fn save_settings(app: &App, settings: &config::Config) {
     let updated = config::Config {
-        welcome_seen: settings.welcome_seen || !app.welcome,
+        // "Show the card again" wins over both the current state and the saved one.
+        welcome_seen: (settings.welcome_seen || !app.welcome) && !app.welcome_again,
         last_tab: if app.page.is_tab() {
             app.page.config_name().to_string()
         } else {
@@ -401,6 +408,10 @@ fn save_settings(app: &App, settings: &config::Config) {
         },
         player: app.player_override.clone().or_else(|| settings.player.clone()),
         recent: app.recent.clone(),
+        // `--player` is a one-off override; the switches are what the Settings page changed.
+        icons: Some(app.thumbnails),
+        shading: Some(app.orbit.shading),
+        texture: Some(app.orbit.textured),
     };
     if updated != *settings {
         let _ = updated.save();
@@ -453,6 +464,12 @@ fn run_interactive(options: &Options, settings: config::Config) -> rustblox_core
             // Remember that the card was dismissed, so it never appears twice.
             was_welcome = false;
             save_settings(&app, &settings);
+        }
+        if app.settings_dirty {
+            // A switch on the Settings page changed: write the file right away, so closing the
+            // window (or losing the terminal) cannot undo it.
+            save_settings(&app, &settings);
+            app.settings_dirty = false;
         }
         // Only paint when something actually changed: an idle client draws nothing, which is
         // what keeps a terminal window from burning a core just by being open.

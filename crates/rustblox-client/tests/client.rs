@@ -102,6 +102,7 @@ fn every_page_can_be_dumped() {
         "friends",
         "profile",
         "help",
+        "settings",
         "game",
         "user",
     ] {

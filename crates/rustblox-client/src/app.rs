@@ -35,6 +35,8 @@ pub enum Page {
     User,
     /// Key bindings and what RustBlox is.
     Help,
+    /// The switches this client offers, remembered between runs.
+    Settings,
     /// A loaded place, with the live 3D viewport — the closest thing to being in the game.
     Place,
 }
@@ -54,6 +56,7 @@ impl Page {
             Page::Game => "Experience",
             Page::User => "Player",
             Page::Help => "Help",
+            Page::Settings => "Settings",
             Page::Place => "Place",
         }
     }
@@ -74,6 +77,7 @@ impl Page {
             Page::Game => "game",
             Page::User => "user",
             Page::Help => "help",
+            Page::Settings => "settings",
             Page::Place => "place",
         }
     }
@@ -112,7 +116,12 @@ pub enum Hit {
     Play,
     /// The "open on roblox.com" line.
     OpenUrl,
+    /// One line of the settings list: select it and change it.
+    Setting(usize),
 }
+
+/// How many switches the Settings page lists.
+pub const SETTINGS_ROWS: usize = 6;
 
 /// A clickable area of the screen, in 1-based terminal cells, inclusive on both ends.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -291,6 +300,14 @@ pub struct App {
     pub frame_ms: u128,
     /// Whether the one-time welcome card is on screen.
     pub welcome: bool,
+    /// Set from the Settings page: show the welcome card again the next time the client starts.
+    pub welcome_again: bool,
+    /// Whether thumbnails are downloaded at all (the Settings page can turn them off).
+    pub thumbnails: bool,
+    /// Which settings row is selected.
+    pub settings_cursor: usize,
+    /// Set when a setting changed, so the event loop can write the file.
+    pub settings_dirty: bool,
     /// Whether the frame has to be repainted; cleared by [`crate::view::frame`].
     pub dirty: bool,
     /// The camera/scene key the cached viewport was rendered for.
@@ -359,6 +376,10 @@ impl App {
             scroll_note: String::new(),
             frame_ms: 0,
             welcome: false,
+            welcome_again: false,
+            thumbnails: true,
+            settings_cursor: 0,
+            settings_dirty: false,
             dirty: true,
             viewport_key: None,
             viewport_lines: Vec::new(),
@@ -454,6 +475,7 @@ impl App {
             }
             Page::Discover => self.visible_games().len(),
             Page::Friends => self.friends.len(),
+            Page::Settings => SETTINGS_ROWS,
             _ => 0,
         }
     }
@@ -464,6 +486,7 @@ impl App {
             Page::Home => self.home_cursor,
             Page::Discover => self.discover_cursor,
             Page::Friends => self.friends_cursor,
+            Page::Settings => self.settings_cursor,
             _ => 0,
         }
     }
@@ -473,6 +496,7 @@ impl App {
             Page::Home => self.home_cursor = value,
             Page::Discover => self.discover_cursor = value,
             Page::Friends => self.friends_cursor = value,
+            Page::Settings => self.settings_cursor = value,
             _ => {}
         }
     }
@@ -543,6 +567,10 @@ impl App {
             }
             Hit::Play => self.start_play(),
             Hit::OpenUrl => self.open_in_browser(),
+            Hit::Setting(index) => {
+                self.settings_cursor = index;
+                self.toggle_setting(index);
+            }
         }
     }
 
@@ -594,6 +622,72 @@ impl App {
         self.scroll = 0;
         self.clamp_cursor();
         Command::None
+    }
+
+    /// Changes one row of the settings page and remembers that the file has to be rewritten.
+    ///
+    /// Every row is a switch, a cycle or a one-shot action, and each one says what it did in the
+    /// footer. Nothing here touches the disk: the event loop saves, which keeps this testable.
+    pub fn toggle_setting(&mut self, index: usize) {
+        self.dirty = true;
+        match index {
+            0 => {
+                // Not shown right now — it comes back the next time the client starts, which is
+                // what somebody asking for it again actually means.
+                self.welcome_again = !self.welcome_again;
+                self.status = if self.welcome_again {
+                    "the welcome card will be back at the next start".to_string()
+                } else {
+                    "the welcome card stays dismissed".to_string()
+                };
+            }
+            1 => {
+                self.thumbnails = !self.thumbnails;
+                self.status = if self.thumbnails {
+                    "thumbnails on: icons are downloaded again".to_string()
+                } else {
+                    "thumbnails off: no images will be downloaded".to_string()
+                };
+            }
+            2 => {
+                self.orbit.shading = !self.orbit.shading;
+                self.status = format!(
+                    "shading {}",
+                    if self.orbit.shading { "on" } else { "off" }
+                );
+            }
+            3 => {
+                self.orbit.textured = !self.orbit.textured;
+                self.status = format!(
+                    "texture {}",
+                    if self.orbit.textured { "on" } else { "off" }
+                );
+            }
+            4 => {
+                // Cycle through the openers that exist, then back to the system default.
+                self.player_override = match self.player_override.as_deref() {
+                    None => Some("sober".to_string()),
+                    Some("sober") => Some("vinegar".to_string()),
+                    Some("vinegar") => None,
+                    Some(other) => {
+                        self.status = format!("keeping the player command {}", other);
+                        self.player_override = None;
+                        self.settings_dirty = true;
+                        return;
+                    }
+                };
+                self.status = match &self.player_override {
+                    Some(player) => format!("roblox:// links open with {}", player),
+                    None => "roblox:// links open with the system handler".to_string(),
+                };
+            }
+            5 => {
+                self.recent.clear();
+                self.status = "the recently played list is empty".to_string();
+            }
+            _ => {}
+        }
+        self.settings_dirty = true;
     }
 
     /// Opens the place at `index` in the shelf.
@@ -835,6 +929,9 @@ impl App {
 
     /// Asks for the icons the current page can show, one job per image.
     pub fn request_visible_thumbs(&mut self) {
+        if !self.thumbnails {
+            return;
+        }
         let mut game_ids: Vec<u64> = Vec::new();
         match self.page {
             Page::Home | Page::Discover => {
@@ -1065,6 +1162,13 @@ impl App {
                 self.search = Some(self.filter.clone());
                 return Command::None;
             }
+            Key::Char(',') => {
+                self.return_page = if self.page.is_tab() { self.page } else { self.return_page };
+                self.page = Page::Settings;
+                self.scroll = 0;
+                self.clamp_cursor();
+                return Command::None;
+            }
             Key::Char('?') => {
                 self.return_page = if self.page.is_tab() { self.page } else { self.return_page };
                 self.page = Page::Help;
@@ -1116,6 +1220,16 @@ impl App {
             },
             Page::Help => match key {
                 Key::Escape | Key::Char('q') | Key::Enter => return self.back(),
+                _ => {}
+            },
+            Page::Settings => match key {
+                Key::Up | Key::Char('k') => self.move_cursor(-1),
+                Key::Down | Key::Char('j') => self.move_cursor(1),
+                Key::Enter | Key::Space | Key::Right | Key::Char('l') => {
+                    let index = self.settings_cursor;
+                    self.toggle_setting(index);
+                }
+                Key::Escape | Key::Char('q') => return self.back(),
                 _ => {}
             },
             Page::Place => self.handle_place(key),
@@ -1670,6 +1784,68 @@ mod tests {
         // One column at a time: `j` moves a whole card row, which wraps on a four-wide grid.
         app.handle(Key::Char('l'));
         assert_eq!(app.cursor(), 1);
+    }
+
+    #[test]
+    fn the_settings_page_changes_the_switches_and_asks_for_a_save() {
+        let mut app = app();
+        app.handle(Key::Char(','));
+        assert_eq!(app.page, Page::Settings);
+        assert_eq!(app.settings_cursor, 0);
+        assert!(!app.settings_dirty, "nothing changed yet");
+
+        // The welcome card can be asked for again, without appearing right now.
+        app.handle(Key::Enter);
+        assert!(app.welcome_again);
+        assert!(!app.welcome, "the card is for the next start, not this frame");
+        assert!(app.settings_dirty);
+
+        // Thumbnails, shading and texture are plain on/off switches.
+        app.handle(Key::Char('j'));
+        assert_eq!(app.settings_cursor, 1);
+        app.handle(Key::Enter);
+        assert!(!app.thumbnails);
+        app.handle(Key::Char('j'));
+        app.handle(Key::Space);
+        assert!(!app.orbit.shading);
+        app.handle(Key::Char('j'));
+        app.handle(Key::Enter);
+        assert!(app.orbit.textured);
+
+        // The player command cycles through the two known openers and back to the system one.
+        app.handle(Key::Char('j'));
+        app.handle(Key::Enter);
+        assert_eq!(app.player_override.as_deref(), Some("sober"));
+        app.handle(Key::Enter);
+        assert_eq!(app.player_override.as_deref(), Some("vinegar"));
+        app.handle(Key::Enter);
+        assert_eq!(app.player_override, None);
+
+        // Clearing the recently played shelf.
+        app.recent = vec![(42, "Island".to_string())];
+        app.handle(Key::Char('j'));
+        app.handle(Key::Enter);
+        assert!(app.recent.is_empty());
+
+        // And `q` leaves the page it came from, without quitting the client.
+        app.handle(Key::Char('q'));
+        assert_eq!(app.page, Page::Home);
+        assert!(app.running);
+    }
+
+    #[test]
+    fn thumbnails_are_not_requested_when_the_switch_is_off() {
+        use crate::data::GameRow;
+        let mut app = app();
+        app.games = vec![GameRow { universe_id: 1, name: "Island".into(), ..GameRow::default() }];
+        app.page = Page::Home;
+        app.request_visible_thumbs();
+        let wanted = app.thumbs.pending();
+        assert!(wanted > 0, "with thumbnails on, an icon is asked for");
+
+        app.thumbnails = false;
+        app.request_visible_thumbs();
+        assert_eq!(app.thumbs.pending(), wanted, "nothing new is asked for");
     }
 
     #[test]

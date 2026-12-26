@@ -216,6 +216,20 @@ pub fn field(label: &str, value: &str, width: usize) -> String {
     theme::fit(&line, width)
 }
 
+/// One line of the settings list: a marker, a label, and the value it is set to.
+pub fn setting_row(label: &str, value: &str, selected: bool, width: usize) -> String {
+    let marker = if selected { "▸" } else { " " };
+    let label_color = if selected { theme::ACCENT } else { theme::TEXT };
+    let value_color = if selected { theme::TEXT } else { theme::DIM };
+    let line = format!(
+        " {} {} {}",
+        paint(marker, theme::ACCENT),
+        paint(&format!("{:<18}", theme::truncate(label, 18)), label_color),
+        paint(value, value_color)
+    );
+    theme::fit(&line, width)
+}
+
 /// A key/value line whose value is allowed to be dim (for "unknown yet" placeholders).
 pub fn field_dim(label: &str, value: &str, width: usize) -> String {
     let line = format!(

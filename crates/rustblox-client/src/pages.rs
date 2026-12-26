@@ -4,7 +4,7 @@
 //! report which line the cursor is on so the frame can scroll it into view. Nothing here writes
 //! to the terminal, which is what lets the layout be unit-tested.
 
-use crate::app::{short_error, App, Hit, Hotspot, Page};
+use crate::app::{short_error, App, Hit, Hotspot, Page, SETTINGS_ROWS};
 use crate::data::{GameRow, ServerRow};
 use crate::theme;
 use crate::theme::{paint, visible_width};
@@ -60,6 +60,7 @@ pub fn build(app: &App) -> Content {
         Page::Game => game(app, width),
         Page::User => user(app, width),
         Page::Help => help(app, width),
+        Page::Settings => settings(app, width),
         Page::Place => Content::new(),
     };
     content.finish(width)
@@ -475,13 +476,7 @@ fn profile(app: &App, width: usize) -> Content {
                 width,
             ));
             content.push(widgets::field("roblox app", &app.player_line(), width));
-    content.push(widgets::field(
-        "settings",
-        &crate::config::Config::path()
-            .map(|path| path.display().to_string())
-            .unwrap_or_else(|| "not saved on this system".to_string()),
-        width,
-    ));
+            content.push(widgets::field("settings file", &settings_path(), width));
         }
         None => {
             for line in signed_out(app, width) {
@@ -832,16 +827,90 @@ fn first(text: &str, count: usize) -> String {
     text.chars().take(count).collect()
 }
 
+/// The switches, what they are set to, and where they are written down.
+fn settings(app: &App, width: usize) -> Content {
+    let mut content = Content::new();
+    content.blank();
+    content.push(widgets::section("Settings", "saved as you change them", width));
+    content.blank();
+    let player = match &app.player_override {
+        Some(player) => player.clone(),
+        None => "system default".to_string(),
+    };
+    let rows: [(String, String); SETTINGS_ROWS] = [
+        (
+            "Welcome card".to_string(),
+            if app.welcome {
+                "showing now".to_string()
+            } else if app.welcome_again {
+                "back at the next start".to_string()
+            } else {
+                "dismissed".to_string()
+            },
+        ),
+        (
+            "Thumbnails".to_string(),
+            flag(app.thumbnails, "downloaded", "off"),
+        ),
+        ("Shading".to_string(), flag(app.orbit.shading, "on", "off")),
+        ("Texture".to_string(), flag(app.orbit.textured, "on", "off")),
+        ("Player command".to_string(), player),
+        (
+            "Recently played".to_string(),
+            format!("{} entries — clear", app.recent.len()),
+        ),
+    ];
+    for (index, (label, value)) in rows.iter().enumerate() {
+        let selected = app.settings_cursor == index;
+        content.push(widgets::setting_row(label, value, selected, width));
+        let line = content.lines.len() - 1;
+        content.hot_row(line, width, Hit::Setting(index));
+        if selected {
+            content.focus_line = Some(line);
+        }
+    }
+    content.blank();
+    content.push(widgets::section("Where this is written down", "", width));
+    content.push(widgets::field("file", &settings_path(), width));
+    content.push(widgets::field_dim(
+        "player",
+        &format!("{} · --player wins over a saved command", app.player_line()),
+        width,
+    ));
+    content.blank();
+    content.push(theme::fit(
+        &format!(
+            "    {}",
+            paint("Enter or Space changes the selected line; the file is rewritten after every change", theme::FAINT)
+        ),
+        width,
+    ));
+    content
+}
+
+/// Where the settings file lives, as text a person can copy.
+fn settings_path() -> String {
+    crate::config::Config::path()
+        .map(|path| path.display().to_string())
+        .unwrap_or_else(|| "no writable config directory on this system".to_string())
+}
+
+/// `on`/`off`, with the words the user sees when the switch is on.
+fn flag(value: bool, on: &str, off: &str) -> String {
+    (if value { on } else { off }).to_string()
+}
+
 /// The footer hints for the current page.
 pub fn hints(app: &App) -> String {
     match app.page {
         Page::Home => "↑↓←→ move · Enter open · / search · Tab tabs · Esc quit".to_string(),
         Page::Discover => "↑↓←→ move · Enter open · / search · Tab tabs · q back".to_string(),
         Page::Friends => "↑↓ move · Enter profile · q back".to_string(),
-        Page::Avatar | Page::Profile => "Tab tabs · ? keys · q back".to_string(),
+        Page::Avatar | Page::Profile => "Tab tabs · , settings · ? keys · q back".to_string(),
         Page::Game => "Enter/p play · o website · ↑↓ server · s servers · q back".to_string(),
         Page::User => "q back".to_string(),
         Page::Help => "q back".to_string(),
+        Page::Settings => "↑↓ move · Enter / Space change · q back".to_string(),
         Page::Place => {
             "arrows orbit · +/- zoom · t texture · l shading · c reset · n next · q back".to_string()
         }
@@ -1057,6 +1126,29 @@ mod tests {
     }
 
     #[test]
+    fn the_settings_page_lists_every_switch() {
+        let mut app = app();
+        app.page = Page::Settings;
+        let content = build(&app);
+        let text = content.lines.join("\n");
+        for label in [
+            "Welcome card",
+            "Thumbnails",
+            "Shading",
+            "Texture",
+            "Player command",
+            "Recently played",
+        ] {
+            assert!(text.contains(label), "{} missing from:\n{}", label, text);
+        }
+        assert_eq!(content.hotspots.len(), SETTINGS_ROWS, "every line is clickable");
+        assert!(content.focus_line.is_some(), "the first row is selected");
+        for line in &content.lines {
+            assert!(visible_width(line) <= 90, "line too wide: {:?}", line);
+        }
+    }
+
+    #[test]
     fn hints_exist_for_every_page() {
         let mut app = app();
         for page in [
@@ -1068,6 +1160,7 @@ mod tests {
             Page::Game,
             Page::User,
             Page::Help,
+            Page::Settings,
             Page::Place,
         ] {
             app.page = page;
