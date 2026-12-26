@@ -251,6 +251,10 @@ the Avatar and Friends tabs explain how to sign in instead of showing an empty b
 states what it cannot do — the Experience page says in so many words that joining one of the
 listed servers needs the game protocol, and offers the local place viewport instead.
 
+> **New here?** [`docs/JAK-TO-DZIALA.md`](docs/JAK-TO-DZIALA.md) is a plain-language walkthrough,
+> in Polish, from installing Rust to playing a game through the official client — no jargon, no
+> code.
+
 ## Quick start
 
 ```bash
@@ -426,6 +430,9 @@ Czego **nie** zrobi i dlaczego: dołączenie do gry wymaga protokołu klient–s
 zamknięty, zaszyfrowany, zmieniany co wersję i którego reverse-engineering jest niezgodny z ToS.
 Dlatego tego nie ma — i dlatego klient mówi o tym wprost na ekranie, zamiast udawać, że ma
 przycisk „Join”.
+
+Krok po kroku, od instalacji do gry, po polsku:
+[`docs/JAK-TO-DZIALA.md`](docs/JAK-TO-DZIALA.md).
 
 ```bash
 cargo build --release

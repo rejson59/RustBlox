@@ -1,0 +1,177 @@
+# Jak to działa — od instalacji do gry (prosto)
+
+Ten plik jest dla kogoś, kto nie chce czytać kodu. Wszystko poniżej to jedna ścieżka: od zera do
+gry w Robloxie, uruchomionej przez RustBloxa.
+
+---
+
+## 0. Co to właściwie jest, w dwóch zdaniach
+
+RustBlox to **program w terminalu**, który wygląda jak strona główna Robloxa: zakładki, kafelki z
+grami, znajomi, profil. Kiedy klikniesz w grę, RustBlox **przekazuje ją oryginalnemu klientowi
+Robloxa**, który jest już zainstalowany na Twoim komputerze — i to on uruchamia właściwą grę.
+
+Czyli: RustBlox to **pilot**, a nie sama gra. Grę uruchamia Roblox.
+
+---
+
+## 1. Instalacja
+
+Potrzebujesz dwóch rzeczy: Rusta i tego repozytorium.
+
+```bash
+# 1. Rust (jednorazowo)
+#    Windows/macOS/Linux: wejdź na https://rustup.rs i wykonaj polecenie, które tam jest.
+
+# 2. Pobierz kod i zbuduj
+git clone https://github.com/rejson59/RustBlox
+cd RustBlox
+cargo build --release
+```
+
+Budowanie trwa kilka minut i nie wymaga internetu poza pobraniem Rusta — projekt nie ma żadnych
+zależności.
+
+> **Uczciwie:** ten kod nie był jeszcze nigdy skompilowany (powstał w środowisku bez kompilatora
+> Rusta). Jeśli `cargo build` pokaże błąd, to znaczy, że trzeba go poprawić — wklej treść błędu,
+> to jest dokładnie ten etap, na którym takie rzeczy się wyłapuje.
+
+---
+
+## 2. Pierwsze uruchomienie
+
+```bash
+./target/release/rustblox-client
+```
+
+(Windows: `target\release\rustblox-client.exe`)
+
+Zobaczysz **kartę powitalną**: co to jest i sześć klawiszy. Naciśnij `Enter` — karta znika i już
+nigdy nie wraca. Od tej pory witasz się od razu ze stroną główną.
+
+Jeśli chcesz od razu obejrzeć przykładową planszę 3D:
+
+```bash
+./target/release/rustblox-client --place examples/showcase.rbxlx
+```
+
+---
+
+## 3. Co widzisz na ekranie
+
+```
+ ▐ RustBlox  Home   Discover   Avatar   Friends   Profile      ← zakładki
+ ─────────────────────────────────────────────────────────────
+ Welcome back, …                        ← górna część strony
+ Continue ────────── 2 on this machine   ← Twoje pliki .rbxlx z dysku
+  ▸ baseplate   12 parts · 60 triangles · examples/baseplate.rbxlx
+ Popular right now ─ 24 experiences      ← kafelki z grami (ikony są prawdziwe)
+  ╭────────╮ ╭────────╮ ╭────────╮
+  ╰────────╯ ╰────────╯ ╰────────╯
+ Friends online ───── 87 total
+  ─────────────────────────────────────────────────────────────
+  Enter/p play · o website · ↑↓ server · s servers · q back   ← podpowiedzi
+  status: 2 places on this machine                            ← co się właśnie stało
+```
+
+Klawisze, które wystarczą (reszta jest pod `?`):
+
+| Klawisz | Co robi |
+|---|---|
+| `Tab` albo `1`–`5` | następna zakładka / skok do konkretnej |
+| `↑ ↓ ← →` | poruszanie się po kafelkach i wierszach |
+| `Enter` | otwórz grę / miejsce / znajomego |
+| `p` | zagraj (przekaż do prawdziwego Robloxa) |
+| `/` | szukaj |
+| `?` | wszystkie klawisze, `q` = wstecz |
+
+---
+
+## 4. Jak zagrać — cztery kroki
+
+1. `Enter` na kafelku gry → otwiera się **strona gry**: ikona, twórca, liczba graczy, opis i lista
+   serwerów.
+2. (opcjonalnie) `↑`/`↓` → wybierasz konkretny serwer z listy.
+3. `Enter` albo `p` → RustBlox buduje link `roblox://experiences/start?placeId=…&gameInstanceId=…`
+   i przekazuje go systemowi.
+4. System otwiera **oryginalny Roblox Player** — ten, który masz zainstalowany — i wchodzi nim
+   prosto do tej gry. Dalej wszystko dzieje się już w Robloxie: logowanie, ładowanie, gra.
+
+Jeśli coś nie zadziała:
+
+* **„no roblox:// handler"** — system nie wie, czym otwierać linki Robloxa. Zainstaluj klienta
+  Robloxa (Windows/macOS) albo wskaż program ręcznie: `--player sober` (Linux: Sober albo Vinegar).
+* **Chcesz tylko zobaczyć, co by się uruchomiło?** `--no-launch` — wypisze komendę zamiast ją
+  wykonywać.
+* **Chcesz stronę gry w przeglądarce?** `o` na stronie gry (zakupy, ustawienia, czat — cała strona
+  roblox.com, nieruszona).
+
+---
+
+## 5. Logowanie (opcjonalne)
+
+Bez logowania widzisz gry, kafelki i swoje pliki z dysku. Zalogowanie dodaje Twoje konto, avatar
+i znajomych.
+
+Roblox loguje przez ciasteczko, nie hasło. RustBlox **nigdy nie prosi o hasło**:
+
+```bash
+# 1. Zaloguj się na roblox.com w przeglądarce.
+# 2. Skopiuj ciasteczko .ROBLOSECURITY (narzędzia deweloperskie → Cookies).
+# 3. Uruchom klienta z nim:
+ROBLOSECURITY="wklejone-ciasteczko" ./target/release/rustblox-client
+# albo:
+./target/release/rustblox-client --cookie "wklejone-ciasteczko"
+```
+
+---
+
+## 6. Co się dzieje pod maską (w czterech punktach)
+
+1. RustBlox pyta **te same publiczne adresy API, których używa strona roblox.com**: listę gier,
+   ikony, avatary, znajomych, serwery. To zwykłe HTTPS, bez żadnych sztuczek.
+2. Rysuje wynik **w terminalu**: tekst, kolor, a ikony jako dwa piksele na znak (dlatego są
+   „pikselowate", ale prawdziwe).
+3. Kiedy klikasz grę, buduje **link**, którego używa przycisk „Join" na stronie.
+4. System otwiera ten link **oryginalnym klientem Robloxa**. RustBlox nie uczestniczy w grze — on
+   tylko ją podaje.
+
+RustBlox **nie** podszywa się pod Robloxa, nie patchuje go, nie zagląda do jego plików i nie
+przechwytuje jego ruchu.
+
+---
+
+## 7. Czego nie zrobi (żeby nie było rozczarowania)
+
+* **Nie uruchomi gry w swoim własnym okienku.** Sesja gry to zamknięty, szyfrowany protokół —
+  dlatego grę uruchamia oryginalny klient, a nie RustBlox.
+* **Nie przyspieszy gry w środku.** Klatki w grze to Roblox; my możemy przyspieszyć tylko własne
+  okno (i to robimy: nic nie jest parsowane przed pierwszą klatką, bezczynny klient nie rysuje
+  niczego).
+* **Nie zapisze hasła.** Tylko ciasteczko, jeśli sam je podasz.
+
+---
+
+## 8. Gdzie są ustawienia
+
+`~/.config/rustblox/client.conf` (Windows: `%APPDATA%\RustBlox\client.conf`). Trzy rzeczy: czy
+karta powitalna została zamknięta, która zakładka była otwarta, jaka komenda `--player` była użyta.
+Zwykły plik tekstowy — można skasować. `--no-config` go ignoruje.
+
+---
+
+## 9. Ściągawka wszystkich flag
+
+```console
+--place <plik>     otwórz plik .rbxlx/.rbxl od razu w widoku 3D
+--cookie <wartość> ciasteczko .ROBLOSECURITY (albo zmienna ROBLOSECURITY)
+--page <nazwa>     home, discover, avatar, friends, profile, game, user, help, place
+--universe <id>    które doświadczenie pokazać na stronie gry
+--user <id>        kogo pokazać na stronie gracza
+--player <komenda> czym otwierać linki roblox:// (np. sober)
+--no-launch        nie uruchamiaj playera, tylko wypisz komendę
+--no-prewarm       nie rozgrzewaj plików playera przy starcie
+--offline          bez sieci
+--no-config        ignoruj zapisane ustawienia
+--still --columns --rows   jedna klatka jako tekst (do zrzutów i CI)
+```
