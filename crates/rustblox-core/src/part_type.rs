@@ -120,6 +120,8 @@ mod tests {
         assert_eq!(PartType::from_value_of(&Value::Enum("3".into())), Some(PartType::Wedge));
         assert_eq!(PartType::from_value_of(&Value::Int(0)), Some(PartType::Ball));
         assert_eq!(PartType::from_value_of(&Value::Enum("CornerWedge".into())), Some(PartType::CornerWedge));
-        assert_eq!(PartType::from_value_of(&Value::Float(1.0)), None);
+        // A whole float names a real shape; anything outside the enum does not.
+        assert_eq!(PartType::from_value_of(&Value::Float(1.0)), Some(PartType::Block));
+        assert_eq!(PartType::from_value_of(&Value::Float(9.0)), None);
     }
 }
