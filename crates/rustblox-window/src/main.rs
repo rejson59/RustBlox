@@ -14,7 +14,7 @@
 //! Roblox client's window: no meshes, terrain, physics or game session, and it will never look
 //! pixel-identical to a program whose renderer is not public.
 
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use minifb::{Key, KeyRepeat, MouseButton, MouseMode, Scale, Window, WindowOptions};
 use rustblox_core::Result;
@@ -72,7 +72,7 @@ fn run() -> Result<()> {
     .map_err(|error| rustblox_core::Error::new(format!("opening a window: {}", error)))?;
 
     // 60 frames a second is plenty for a software renderer, and it leaves the core idle.
-    window.limit_update_rate(Some(Duration::from_micros(16_667)));
+    window.set_fps_target(Duration::from_micros(16_667));
 
     let mut buffer = frame(&scene, &flight, options.width as u32, options.height as u32);
     let mut drawn = 0_usize;
@@ -146,10 +146,11 @@ fn run() -> Result<()> {
         }
 
         // Zoom with the wheel: one notch is a factor of 1.1 either way.
-        let scroll = window.get_scroll_wheel();
-        if scroll.1.abs() > 0.01 {
-            flight.zoom(if scroll.1 > 0.0 { 0.9 } else { 1.1 });
-            dirty = true;
+        if let Some((_, up)) = window.get_scroll_wheel() {
+            if up.abs() > 0.01 {
+                flight.zoom(if up > 0.0 { 0.9 } else { 1.1 });
+                dirty = true;
+            }
         }
 
         // Only re-render when something actually changed: a still camera costs nothing.

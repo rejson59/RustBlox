@@ -55,12 +55,12 @@ impl Flight {
     pub fn camera(&self, aspect: f32) -> Camera {
         let mut camera = Camera::orbit(self.target, self.yaw, self.pitch, self.distance);
         camera.fov_y_degrees = DEFAULT_FOV;
-        // A very wide (or very tall) window would otherwise crop the place; the terminal viewport
-        // solves the same problem by widening the vertical field of view.
+        // A tall, narrow window would otherwise crop the place horizontally: keep the horizontal
+        // view as wide as it is on a square window by opening the vertical one up.
         if aspect < 1.0 {
-            let half = (DEFAULT_FOV.to_radians() * 0.5).tan() * aspect.max(0.05);
+            let half = (DEFAULT_FOV.to_radians() * 0.5).tan() / aspect.max(0.05);
             let widened = 2.0 * half.atan().to_degrees();
-            camera.fov_y_degrees = widened.clamp(20.0, 120.0);
+            camera.fov_y_degrees = widened.clamp(DEFAULT_FOV, 130.0);
         }
         camera
     }
