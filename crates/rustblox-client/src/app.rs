@@ -223,6 +223,8 @@ pub struct App {
     pub status: String,
     /// A hand-off to the official client waiting to be performed by the event loop.
     pub pending_launch: Option<Launch>,
+    /// A URL waiting to be opened in the browser (the parts of the site RustBlox does not cover).
+    pub pending_url: Option<String>,
     /// The `roblox://` opener the user asked for with `--player`, if any.
     pub player_override: Option<String>,
     /// The official client, when one was found on this machine.
@@ -292,6 +294,7 @@ impl App {
             filter: String::new(),
             status,
             pending_launch: None,
+            pending_url: None,
             player_override: None,
             player: None,
             columns,
@@ -533,6 +536,19 @@ impl App {
         self.spawn(Job::PlaceId { universe_id: universe, cookie: self.cookie.clone() });
     }
 
+    /// Opens the experience's page on the real website — purchases, settings, chat, everything
+    /// RustBlox deliberately does not reimplement.
+    pub fn open_in_browser(&mut self) {
+        let place_id = self.detail_game().map(|game| game.place_id).unwrap_or(0);
+        if place_id == 0 {
+            self.status = "no place id yet — press p first, then o".to_string();
+            return;
+        }
+        let url = launch::game_page_url(place_id);
+        self.status = format!("opening {}", url);
+        self.pending_url = Some(url);
+    }
+
     /// Where the hand-off will go, for the profile and help pages.
     pub fn player_line(&self) -> String {
         if let Some(player) = &self.player_override {
@@ -766,6 +782,13 @@ impl App {
                     if Some(universe_id) == self.detail_universe {
                         match result {
                             Ok(place_id) if place_id != 0 => {
+                                if let Some(game) = self
+                                    .games
+                                    .iter_mut()
+                                    .find(|game| game.universe_id == universe_id)
+                                {
+                                    game.place_id = place_id;
+                                }
                                 let name = self
                                     .detail_game()
                                     .map(|game| game.name.clone())
@@ -887,6 +910,7 @@ impl App {
             Page::Game => match key {
                 // Enter is the obvious thing to press on an experience page, so it plays too.
                 Key::Char('p') | Key::Enter => self.start_play(),
+                Key::Char('o') => self.open_in_browser(),
                 Key::Up | Key::Char('k') => self.move_server(-1),
                 Key::Down | Key::Char('j') => self.move_server(1),
                 Key::Char('s') => {
@@ -1283,6 +1307,25 @@ mod tests {
         let launch = app.pending_launch.clone().expect("Enter should queue the hand-off");
         assert_eq!(launch.place_id, 4242);
         assert!(launch.server.is_none(), "no server list, so Roblox picks one");
+    }
+
+    #[test]
+    fn o_opens_the_experiences_page_on_the_real_site() {
+        let mut app = app();
+        app.games[0].place_id = 4242;
+        app.open_game(1);
+        app.handle(Key::Char('o'));
+        assert_eq!(
+            app.pending_url.as_deref(),
+            Some("https://www.roblox.com/games/4242")
+        );
+
+        // Without a place id there is nothing to open, and the footer says why.
+        let mut app = app();
+        app.open_game(1);
+        app.handle(Key::Char('o'));
+        assert!(app.pending_url.is_none());
+        assert!(app.status.contains("no place id"));
     }
 
     #[test]

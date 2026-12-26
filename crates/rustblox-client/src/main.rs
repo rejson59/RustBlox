@@ -51,6 +51,7 @@ Flags
   --user <id>          the profile a user page is about
   --fetch              in --still mode, wait for the network data (charts, icons, servers)
   --no-launch          never start the official client; print the command instead
+  --no-prewarm         do not read the official client into the cache at startup
   --player <command>   the program that opens roblox:// links (e.g. sober, vinegar)
   --columns <n>        width for --still (default: 100)
   --rows <n>           height for --still (default: 32)
@@ -66,7 +67,8 @@ Keys
   /                    search the places and the charts
   r                    reload the charts
   s                    reload a server list
-  p                    play: hand the experience to the installed Roblox client
+  p / Enter            play: hand the experience to the installed Roblox client
+  o                    open the experience's page on roblox.com, in the browser
   + / -                zoom the place viewport
   t / l                toggle the texture / the shading
   c                    reset the camera
@@ -93,6 +95,7 @@ struct Options {
     no_launch: bool,
     player: Option<String>,
     no_config: bool,
+    no_prewarm: bool,
 }
 
 fn main() {
@@ -145,6 +148,7 @@ fn parse(args: &[String]) -> Result<Option<Options>, String> {
         no_launch: false,
         player: None,
         no_config: false,
+        no_prewarm: false,
     };
     let mut index = 0;
     while index < args.len() {
@@ -174,6 +178,7 @@ fn parse(args: &[String]) -> Result<Option<Options>, String> {
             "--no-launch" => options.no_launch = true,
             "--player" => options.player = Some(value("--player")?),
             "--no-config" => options.no_config = true,
+            "--no-prewarm" => options.no_prewarm = true,
             "--place" => options.place = Some(value("--place")?),
             "--cookie" => options.cookie = Some(value("--cookie")?),
             "--columns" => {
@@ -319,6 +324,19 @@ fn wait_for_jobs(app: &mut App) {
 /// The state machine only records *what* to open ([`App::pending_launch`]); spawning a process is
 /// the event loop's job, which is what keeps `app.rs` free of side effects and testable.
 fn perform_launch(app: &mut App, options: &Options) {
+    if let Some(url) = app.pending_url.take() {
+        let os = launch::current_os();
+        let player = app.player_override.clone();
+        let message = if options.no_launch {
+            format!("no-launch: would open {}", url)
+        } else {
+            match launch::open_url(&url, os, player.as_deref()) {
+                Ok(link) => format!("opened {}", link),
+                Err(error) => format!("could not open the browser: {}", short_error(&error.to_string())),
+            }
+        };
+        app.status = message;
+    }
     let target = match app.pending_launch.take() {
         Some(target) => target,
         None => return,
@@ -349,6 +367,22 @@ fn perform_launch(app: &mut App, options: &Options) {
     app.status = message;
 }
 
+/// Reads the official client off the disk in the background, so the operating system's cache is
+/// already warm by the time somebody presses Play.
+///
+/// The player itself cannot be started "invisible and waiting": it is a closed program that brings
+/// up its own window and takes a game with it. The cold read of its several hundred megabytes is
+/// the part that *is* ours to remove, and this removes it.
+fn prewarm(app: &App) {
+    let path = app.player.clone();
+    if path.is_none() {
+        return;
+    }
+    std::thread::spawn(move || {
+        let _ = launch::prewarm_player(path.as_deref());
+    });
+}
+
 /// Remembers the things worth remembering: that the card was seen, the open tab, the player command.
 ///
 /// Failing to save is not worth interrupting anyone over — the client works fine with defaults.
@@ -374,6 +408,9 @@ fn run_interactive(options: &Options, settings: config::Config) -> rustblox_core
     if !options.offline {
         app.start_account_fetch();
         app.start_games_fetch();
+    }
+    if !options.no_prewarm {
+        prewarm(&app);
     }
 
     let mut terminal = Terminal::attach()?;
@@ -476,6 +513,7 @@ mod tests {
             "sober",
             "--no-launch",
             "--no-config",
+            "--no-prewarm",
         ]);
         let options = parse(&args).unwrap().unwrap();
         assert_eq!(options.place.as_deref(), Some("a.rbxlx"));
@@ -490,6 +528,7 @@ mod tests {
         assert!(!options.offline);
         assert!(options.no_launch);
         assert!(options.no_config);
+        assert!(options.no_prewarm);
         assert_eq!(options.player.as_deref(), Some("sober"));
     }
 
@@ -553,6 +592,7 @@ mod tests {
             no_launch: true,
             player: None,
             no_config: true,
+            no_prewarm: true,
         };
         let mut app = build(&options, &config::Config::default(), 60, 20);
         app.page = page_from_name(&options.page).unwrap();
@@ -578,6 +618,7 @@ mod tests {
             no_launch: true,
             player: None,
             no_config: true,
+            no_prewarm: true,
         };
         let app = build(&options, &config::Config::default(), 80, 24);
         assert_eq!(app.places.len(), 1);

@@ -111,6 +111,11 @@ calls. What is left is the interactive half:
 
 ## Ideas parked for later
 
+* A `rustblox-webview` experiment: the real roblox.com rendered *inside* the client through
+  WebView2/WebKitGTK. Rejected for the default build on purpose — it adds the browser engine the
+  project exists to avoid, and would be slower than the TUI — but it is the only way to show the
+  site itself without leaving the window. The `o` key opens the same page in the browser today.
+
 * `wasm32` build of `rustblox-rbx` + `rustblox-render` so the whole pipeline runs in a browser
   tab (no GPU, no server).
 * A `rustblox-fuzz` harness for the parsers, with a corpus of malformed `.rbxl` files.

@@ -542,8 +542,19 @@ fn game(app: &App, width: usize) -> Content {
     content.push(theme::fit(
         &format!(
             "    {} {}",
-            paint("p", theme::ACCENT),
-            paint(&format!("open {} in the official client", target), theme::TEXT)
+            paint("p / Enter", theme::ACCENT),
+            paint(&format!("play {} in the official client", target), theme::TEXT)
+        ),
+        width,
+    ));
+    content.push(theme::fit(
+        &format!(
+            "    {} {}",
+            paint("o", theme::ACCENT),
+            paint(
+                "open this game's page on roblox.com (buy, settings, chat — everything else)",
+                theme::TEXT
+            )
         ),
         width,
     ));
@@ -658,7 +669,7 @@ fn help(app: &App, width: usize) -> Content {
     content.blank();
     content.push(widgets::section("Keys", "", width));
     content.blank();
-    let bindings: [(&str, &str); 14] = [
+    let bindings: [(&str, &str); 15] = [
         ("↑ ↓ ← →", "move around a page, orbit the camera in a place"),
         ("Enter", "open the selected place, experience or friend; on an experience page it plays"),
         ("Tab", "next tab (Home, Discover, Avatar, Friends, Profile)"),
@@ -667,6 +678,7 @@ fn help(app: &App, width: usize) -> Content {
         ("r", "reload the charts"),
         ("s", "reload a server list"),
         ("p", "play: hand the experience (or the selected server) to Roblox"),
+        ("o", "open the experience's page on roblox.com, in the browser"),
         ("+ / -", "zoom the place viewport"),
         ("t / l", "toggle the texture / the shading"),
         ("c", "reset the camera"),
@@ -740,7 +752,7 @@ pub fn hints(app: &App) -> String {
         Page::Discover => "↑↓←→ move · Enter open · / search · Tab tabs · q back".to_string(),
         Page::Friends => "↑↓ move · Enter profile · q back".to_string(),
         Page::Avatar | Page::Profile => "Tab tabs · ? keys · q back".to_string(),
-        Page::Game => "Enter/p play in Roblox · ↑↓ server · s servers · q back".to_string(),
+        Page::Game => "Enter/p play · o website · ↑↓ server · s servers · q back".to_string(),
         Page::User => "q back".to_string(),
         Page::Help => "q back".to_string(),
         Page::Place => {

@@ -11,6 +11,7 @@
 //! not, and the two are kept firmly apart — this module makes no network calls and speaks no
 //! protocol.
 
+use std::io::Read;
 use std::path::Path;
 use std::process::{Command, Stdio};
 
@@ -146,18 +147,55 @@ pub fn open(target: &Launch, os: &str, player: Option<&str>) -> Result<String> {
 
 /// Opens the web form of the link, used when the `roblox://` handler is missing.
 pub fn open_web(target: &Launch, os: &str, player: Option<&str>) -> Result<String> {
-    let link = target.web_link();
+    open_url(&target.web_link(), os, player)
+}
+
+/// Opens any URL with the platform's own opener.
+pub fn open_url(url: &str, os: &str, player: Option<&str>) -> Result<String> {
     let (program, arguments) = opener(os, player)
         .ok_or_else(|| Error::new(format!("no way to open a URL on {}", os)))?;
     Command::new(&program)
         .args(&arguments)
-        .arg(&link)
+        .arg(url)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .status()
         .map_err(|error| Error::new(format!("could not run {}: {}", program, error)))?;
-    Ok(link)
+    Ok(url.to_string())
+}
+
+/// The website's page for an experience — everything RustBlox does not cover (purchases,
+/// settings, the chat, the rest of the site) is one key away in the real browser.
+pub fn game_page_url(place_id: u64) -> String {
+    format!("https://www.roblox.com/games/{}", place_id)
+}
+
+/// Reads the official client's binary into memory and throws it away, so the operating system
+/// keeps its pages cached and the next launch does not wait for the disk.
+///
+/// This is the only honest kind of "pre-warming" available: the player is a closed program, so
+/// nothing can be loaded *into* it ahead of time. What can be removed is the cold-read cost, which
+/// is a measurable part of the seconds between pressing Play and seeing a character.
+pub fn prewarm_player(path: Option<&str>) -> usize {
+    let path = match path {
+        Some(path) => path,
+        None => return 0,
+    };
+    let mut file = match std::fs::File::open(path) {
+        Ok(file) => file,
+        Err(_) => return 0,
+    };
+    let mut buffer = vec![0_u8; 1 << 20];
+    let mut total = 0_usize;
+    loop {
+        match file.read(&mut buffer) {
+            Ok(0) => break,
+            Ok(count) => total += count,
+            Err(_) => break,
+        }
+    }
+    total
 }
 
 /// Where the official player is, when it can be found without asking any registry.
@@ -282,6 +320,26 @@ mod tests {
         assert_eq!(island().describe(), "Island (place 920587237)");
         let server = Launch::new("Island", 920587237, Some("abcdef1234567890".to_string()));
         assert_eq!(server.describe(), "Island (place 920587237, server abcdef12)");
+    }
+
+    #[test]
+    fn the_game_page_is_the_real_website() {
+        assert_eq!(
+            game_page_url(920587237),
+            "https://www.roblox.com/games/920587237"
+        );
+    }
+
+    #[test]
+    fn prewarming_never_panics_and_reports_what_it_read() {
+        assert_eq!(prewarm_player(None), 0);
+        assert_eq!(prewarm_player(Some("/definitely/not/a/player")), 0);
+        // A file that does exist is read in full and dropped.
+        let path = std::env::temp_dir().join(format!("rustblox-prewarm-{}", std::process::id()));
+        std::fs::write(&path, vec![7_u8; 4096]).expect("the temp directory is writable");
+        let read = prewarm_player(path.to_str());
+        assert_eq!(read, 4096);
+        let _ = std::fs::remove_file(&path);
     }
 
     #[test]

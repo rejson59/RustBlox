@@ -201,6 +201,27 @@ pixels per character cell. Until one arrives a deterministic placeholder derived
 drawn, so a card is never half-empty. Every page is laid out to exactly the terminal width and
 every frame to exactly its height, which is what lets `--still` be checked in CI.
 
+### Speed: what is ours and what is not
+
+RustBlox is fast where it is *ours*, and it says so where it is not:
+
+* **Startup.** No web view, no JavaScript, no engine boot: the first frame is drawn as soon as the
+  terminal is measured, and the terminal is drawn from `std` alone. Charts, icons and avatars arrive
+  on background threads and appear without a key press.
+* **The launch.** A card already carries its `placeId` (the chart API returns it), so pressing Play
+  spawns the official client with **no extra network round trip**; when the row lacks the id, one
+  lookup is made and remembered for the next time.
+* **Pre-warming.** At startup the client reads the official player's binary in the background and
+  throws it away, so the OS page cache is hot when you press Play — the only part of the player's
+  cold start that a third party can remove. `--no-prewarm` turns it off.
+* **Not ours.** The session's frame rate, loading screen and download of a game's assets belong to
+  Roblox. A Rust rewrite of the player cannot exist: it is closed, and speaking its protocol is
+  both a moving target and a ToS problem.
+* **Why not embed roblox.com?** That means shipping Chromium/WebView2 or WebKitGTK — hundreds of
+  megabytes and a JavaScript runtime, i.e. slower than what is here, for a page `o` already opens
+  in the browser you have. It is parked in [`docs/ROADMAP.md`](docs/ROADMAP.md) as an experiment,
+  never as the default build.
+
 ### The first run, and the keys that matter
 
 The first start shows one card — what this window is and the keys that drive it — then never again.
@@ -211,7 +232,8 @@ The keys worth memorising are six:
 | `Tab` / `1`–`5` | next tab, or straight to Home, Discover, Avatar, Friends, Profile |
 | `↑ ↓ ← →` (`hjkl`) | move around; on an experience page `↑`/`↓` picks a server |
 | `Enter` | open the selected game, place or friend; on an experience page it is the same as `p` |
-| `p` | play the open experience in the real Roblox client (see the hand-off below) |
+| `p` / `Enter` | play the open experience in the real Roblox client (see the hand-off below) |
+| `o` | open that experience's page on roblox.com in the browser — the rest of the site, unchanged |
 | `/` | search places and games |
 | `?` | every key, plus what is and is not real here |
 
