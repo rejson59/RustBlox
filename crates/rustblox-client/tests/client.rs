@@ -57,7 +57,8 @@ fn a_still_frame_fits_the_requested_size() {
     let output = run(&["--still", "--offline", "--columns", "72", "--rows", "20"]);
     assert!(output.status.success());
     let text = stdout(&output);
-    let lines: Vec<&str> = plain(&text).trim_end_matches('\n').split('\n').collect();
+    let plain_text = plain(&text);
+    let lines: Vec<&str> = plain_text.trim_end_matches('\n').split('\n').collect();
     assert_eq!(lines.len(), 20, "one frame is exactly the terminal height");
     for width in widths(&text) {
         assert!(width <= 72, "a line is {} wide", width);

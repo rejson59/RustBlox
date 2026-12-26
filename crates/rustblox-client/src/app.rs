@@ -1510,11 +1510,11 @@ mod tests {
         );
 
         // Without a place id there is nothing to open, and the footer says why.
-        let mut app = app();
-        app.open_game(1);
-        app.handle(Key::Char('o'));
-        assert!(app.pending_url.is_none());
-        assert!(app.status.contains("no place id"));
+        let mut fresh = app();
+        fresh.open_game(1);
+        fresh.handle(Key::Char('o'));
+        assert!(fresh.pending_url.is_none());
+        assert!(fresh.status.contains("no place id"));
     }
 
     #[test]

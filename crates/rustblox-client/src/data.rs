@@ -37,6 +37,11 @@ impl PlaceEntry {
         }
     }
 
+    /// Whether the file has not been touched yet (neither loaded nor failed).
+    pub fn is_unloaded(&self) -> bool {
+        self.scene.is_none() && self.error.is_none()
+    }
+
     /// The loaded scene, if it has been loaded.
     pub fn scene(&self) -> Option<&Scene> {
         self.scene.as_ref()

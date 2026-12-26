@@ -468,7 +468,7 @@ fn profile(app: &App, width: usize) -> Content {
             content.push(widgets::field("username", &format!("@{}", account.name), width));
             content.push(widgets::field("display", &account.display_name_or_name(), width));
             content.push(widgets::field("user id", &account.id.to_string(), width));
-            content.push(widgets::field("joined", first(&account.created, 10), width));
+            content.push(widgets::field("joined", &first(&account.created, 10), width));
             content.push(widgets::field(
                 "friends",
                 &theme::count(account.friend_count as i64),
