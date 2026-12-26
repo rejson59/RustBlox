@@ -45,7 +45,7 @@ Flags
   --cookie <value>     .ROBLOSECURITY cookie (default: $ROBLOSECURITY)
   --still              print one frame and exit (used by CI and screenshots)
   --page <name>        which page --still draws: home, discover, avatar, friends,
-                       profile, game, user, help, settings, place
+                       profile, game, user, help, settings, shop, place
                        (default: home, or place with --place)
   --screen <name>      the same as --page (kept for older scripts)
   --universe <id>      the experience a game page is about
@@ -70,6 +70,7 @@ Keys
   s                    reload a server list
   p / Enter            play: hand the experience to the installed Roblox client
   o                    open the experience's page on roblox.com, in the browser
+  b                    the avatar shop: what the catalog sells, opened on roblox.com
   ,                    the settings: thumbnails, shading, texture, player command
   + / -                zoom the place viewport
   t / l                toggle the texture / the shading
@@ -224,6 +225,7 @@ fn build(options: &Options, settings: &config::Config, columns: u32, rows: u32) 
     app.player = player.or_else(launch::player_path);
     app.recent = settings.recent.clone();
     app.thumbnails = settings.icons.unwrap_or(true);
+    app.offline = options.offline;
     app.orbit.shading = settings.shading.unwrap_or(true);
     app.orbit.textured = settings.texture.unwrap_or(false);
     app.welcome = !settings.welcome_seen && !options.still;
@@ -287,6 +289,12 @@ fn run_still(options: &Options, settings: &config::Config) -> rustblox_core::Res
         if app.page == Page::Game {
             app.request_servers();
         }
+        if app.page == Page::Shop {
+            app.start_catalog_fetch();
+        }
+        if matches!(app.page, Page::Avatar | Page::Profile) {
+            app.start_worn_fetch();
+        }
         wait_for_jobs(&mut app);
     }
 
@@ -308,6 +316,7 @@ fn page_from_name(name: &str) -> Option<Page> {
         "user" => Some(Page::User),
         "help" | "keys" => Some(Page::Help),
         "settings" | "config" => Some(Page::Settings),
+        "shop" | "catalog" | "avatar-shop" => Some(Page::Shop),
         "place" | "places" => Some(Page::Place),
         _ => None,
     }
@@ -319,6 +328,8 @@ fn wait_for_jobs(app: &mut App) {
     loop {
         app.poll();
         let settled = !app.games_loading
+            && !app.catalog_loading
+            && !app.worn_loading
             && (app.account.is_some() || app.account_error.is_some())
             && app.thumbs.pending() == 0
             && !app.servers_loading;
@@ -498,6 +509,9 @@ fn run_interactive(options: &Options, settings: config::Config) -> rustblox_core
                     app.start_games_fetch();
                     if app.page == Page::Game {
                         app.request_servers();
+                    }
+                    if app.page == Page::Shop {
+                        app.start_catalog_fetch();
                     }
                 }
                 Command::None => {}

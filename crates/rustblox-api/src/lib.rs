@@ -40,6 +40,10 @@ pub const FRIENDS_API: &str = "https://friends.roblox.com";
 pub const GAMES_API: &str = "https://games.roblox.com";
 /// Base URL of the thumbnails API.
 pub const THUMBNAILS_API: &str = "https://thumbnails.roblox.com";
+/// Base URL of the avatar shop (catalog) API.
+pub const CATALOG_API: &str = "https://catalog.roblox.com";
+/// Base URL of the avatar API: what a user is wearing, avatar rules, body colours.
+pub const AVATAR_API: &str = "https://avatar.roblox.com";
 /// Base URL of the Open Cloud / newer APIs.
 pub const APIS_API: &str = "https://apis.roblox.com";
 

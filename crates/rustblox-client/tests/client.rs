@@ -103,6 +103,7 @@ fn every_page_can_be_dumped() {
         "profile",
         "help",
         "settings",
+        "shop",
         "game",
         "user",
     ] {

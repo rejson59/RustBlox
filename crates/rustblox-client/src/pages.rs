@@ -61,6 +61,7 @@ pub fn build(app: &App) -> Content {
         Page::User => user(app, width),
         Page::Help => help(app, width),
         Page::Settings => settings(app, width),
+        Page::Shop => shop(app, width),
         Page::Place => Content::new(),
     };
     content.finish(width)
@@ -750,17 +751,19 @@ fn help(app: &App, width: usize) -> Content {
     content.blank();
     content.push(widgets::section("Keys", "", width));
     content.blank();
-    let bindings: [(&str, &str); 16] = [
+    let bindings: [(&str, &str); 18] = [
         ("↑ ↓ ← →", "move around a page, orbit the camera in a place"),
         ("Enter", "open the selected place, experience or friend; on an experience page it plays"),
         ("mouse", "click a tab, a card or PLAY; the wheel moves the selection"),
         ("Tab", "next tab (Home, Discover, Avatar, Friends, Profile)"),
         ("1 – 5", "go straight to a tab"),
         ("/", "search the places and the charts"),
-        ("r", "reload the charts"),
+        ("r", "reload the charts, the shop or a server list"),
         ("s", "reload a server list"),
         ("p", "play: hand the experience (or the selected server) to Roblox"),
         ("o", "open the experience's page on roblox.com, in the browser"),
+        ("b", "the avatar shop: what the catalog sells, opened on roblox.com"),
+        (",", "the settings: thumbnails, shading, texture, player command"),
         ("+ / -", "zoom the place viewport"),
         ("t / l", "toggle the texture / the shading"),
         ("c", "reset the camera"),
@@ -784,7 +787,8 @@ fn help(app: &App, width: usize) -> Content {
     for line in theme::wrap(
         "Real: place files in both formats, the instance tree, every PartType shape, textures, the \
          software renderer, the place viewport, and the public Web API — account, friends, charts, \
-         thumbnails, servers. Not here: meshes, terrain, physics, Luau, and the game session itself.",
+         thumbnails, servers, the avatar shop and what an account is wearing. Not here: buying, \
+         meshes, terrain, physics, Luau, and the game session itself.",
         width.saturating_sub(8),
     ) {
         content.push(theme::fit(&format!("    {}", paint(&line, theme::DIM)), width));
@@ -825,6 +829,86 @@ fn first(text: &str, count: usize) -> String {
         return "—".to_string();
     }
     text.chars().take(count).collect()
+}
+
+/// The avatar shop: the categories across the top, then what the catalog returned.
+fn shop(app: &App, width: usize) -> Content {
+    let mut content = Content::new();
+    content.blank();
+    let (label, _) = app.category();
+    content.push(widgets::section("Shop", &format!("{} · b back", label), width));
+    content.blank();
+
+    // The categories, as one clickable run of chips, so the whole row of them is the switch.
+    let mut chips = String::from("  ");
+    for (index, (name, _)) in crate::data::CATALOG_CATEGORIES.iter().enumerate() {
+        let chip = format!(" {} ", name);
+        if index == app.catalog_category {
+            chips.push_str(&theme::chip(&chip, theme::ACCENT, (18, 18, 20)));
+        } else {
+            chips.push_str(&paint(&chip, theme::DIM));
+        }
+    }
+    content.push(theme::fit(&chips, width));
+    content.blank();
+
+    if app.catalog.is_empty() {
+        let message = if app.catalog_loading {
+            "loading…".to_string()
+        } else if let Some(error) = &app.catalog_error {
+            format!("the shop could not be reached: {}", short_error(error))
+        } else {
+            "nothing here yet — h and l change the category".to_string()
+        };
+        content.push(theme::fit(
+            &format!("    {}", paint(&message, theme::DIM)),
+            width,
+        ));
+        return content;
+    }
+
+    for (index, item) in app.catalog.iter().enumerate() {
+        let selected = app.catalog_cursor == index;
+        content.push(shop_row(item, selected, width));
+        let line = content.lines.len() - 1;
+        content.hot_row(line, width, Hit::Shop(index));
+        if selected {
+            content.focus_line = Some(line);
+        }
+    }
+    content.blank();
+    content.push(theme::fit(
+        &format!(
+            "    {}",
+            paint("Enter or o opens the item on roblox.com — buying stays on the website", theme::FAINT)
+        ),
+        width,
+    ));
+    content
+}
+
+/// One line of the shop: kind, name, creator and price.
+fn shop_row(item: &crate::data::CatalogItem, selected: bool, width: usize) -> String {
+    let marker = if selected { "▸" } else { " " };
+    let name_color = if selected { theme::ACCENT } else { theme::TEXT };
+    let kind = format!("{:<15}", theme::truncate(&item.kind, 15));
+    let price = item.price_line();
+    let limited = if item.limited { " · limited" } else { "" };
+    let left = format!(
+        " {} {} {}",
+        paint(marker, theme::ACCENT),
+        paint(&kind, theme::DIM),
+        paint(&format!("{:<30}", theme::truncate(&item.name, 30)), name_color),
+    );
+    let right = format!(
+        "{}",
+        paint(&format!("{}{}", price, limited), if selected { theme::TEXT } else { theme::FAINT })
+    );
+    let used = visible_width(&left) + visible_width(&right);
+    if used >= width {
+        return theme::fit(&left, width);
+    }
+    format!("{}{}{}", left, " ".repeat(width - used - 1), right)
 }
 
 /// The switches, what they are set to, and where they are written down.
@@ -906,11 +990,12 @@ pub fn hints(app: &App) -> String {
         Page::Home => "↑↓←→ move · Enter open · / search · Tab tabs · Esc quit".to_string(),
         Page::Discover => "↑↓←→ move · Enter open · / search · Tab tabs · q back".to_string(),
         Page::Friends => "↑↓ move · Enter profile · q back".to_string(),
-        Page::Avatar | Page::Profile => "Tab tabs · , settings · ? keys · q back".to_string(),
+        Page::Avatar | Page::Profile => "b shop · , settings · ? keys · q back".to_string(),
         Page::Game => "Enter/p play · o website · ↑↓ server · s servers · q back".to_string(),
         Page::User => "q back".to_string(),
         Page::Help => "q back".to_string(),
         Page::Settings => "↑↓ move · Enter / Space change · q back".to_string(),
+        Page::Shop => "↑↓ item · h l category · Enter open on roblox.com · q back".to_string(),
         Page::Place => {
             "arrows orbit · +/- zoom · t texture · l shading · c reset · n next · q back".to_string()
         }
@@ -1149,6 +1234,61 @@ mod tests {
     }
 
     #[test]
+    fn the_shop_page_lists_the_categories_and_the_items() {
+        let mut app = app();
+        app.offline = true;
+        app.page = Page::Shop;
+        app.catalog = vec![
+            crate::data::CatalogItem {
+                id: 1,
+                name: "Pal Hair".to_string(),
+                creator: "Roblox".to_string(),
+                price: 0,
+                price_note: "Free".to_string(),
+                kind: "Hair".to_string(),
+                ..crate::data::CatalogItem::default()
+            },
+            crate::data::CatalogItem {
+                id: 2,
+                name: "Bandana".to_string(),
+                price: 300,
+                kind: "Face accessory".to_string(),
+                limited: true,
+                ..crate::data::CatalogItem::default()
+            },
+        ];
+        app.catalog_cursor = 1;
+        let content = build(&app);
+        let text = content.lines.join("\n");
+        assert!(text.contains("Shop"), "{}", text);
+        assert!(text.contains("Pal Hair"), "{}", text);
+        assert!(text.contains("300 R$"), "{}", text);
+        assert!(text.contains("limited"), "{}", text);
+        assert!(text.contains("Accessories"), "the categories are on the page");
+        assert_eq!(content.hotspots.len(), 2, "both rows are clickable");
+        assert!(content.focus_line.is_some());
+        for line in &content.lines {
+            assert!(visible_width(line) <= 90, "line too wide: {:?}", line);
+        }
+    }
+
+    #[test]
+    fn the_avatar_page_lists_what_the_account_is_wearing() {
+        let mut app = app();
+        app.account = Some(Account { id: 1, name: "tester".to_string(), ..Account::default() });
+        app.worn = Some(vec![
+            crate::data::WornItem { id: 1, name: "Pal Hair".to_string(), kind: "Hair".to_string() },
+            crate::data::WornItem { id: 2, name: "Blue Shirt".to_string(), kind: "Shirt".to_string() },
+        ]);
+        app.page = Page::Avatar;
+        let content = build(&app);
+        let text = content.lines.join("\n");
+        assert!(text.contains("Wearing"), "{}", text);
+        assert!(text.contains("Pal Hair"), "{}", text);
+        assert!(text.contains("Shirt"), "{}", text);
+    }
+
+    #[test]
     fn hints_exist_for_every_page() {
         let mut app = app();
         for page in [
@@ -1161,6 +1301,7 @@ mod tests {
             Page::User,
             Page::Help,
             Page::Settings,
+            Page::Shop,
             Page::Place,
         ] {
             app.page = page;

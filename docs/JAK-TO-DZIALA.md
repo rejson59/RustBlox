@@ -85,6 +85,8 @@ Klawisze, które wystarczą (reszta jest pod `?`):
 | `Enter` | otwórz grę / miejsce / znajomego |
 | `p` | zagraj (przekaż do prawdziwego Robloxa) |
 | `/` | szukaj |
+| `b` | sklep z avatarami (`h` / `l` zmienia kategorię, `Enter` otwiera przedmiot na stronie) |
+| `,` | ustawienia: obrazki, cieniowanie, tekstura, komenda do otwierania Robloxa |
 | `?` | wszystkie klawisze, `q` = wstecz |
 | **mysz** | klik w zakładkę / kafelek / serwer / **▶ PLAY**, kółko przewija zaznaczenie |
 
@@ -159,10 +161,15 @@ przechwytuje jego ruchu.
 
 ## 8. Gdzie są ustawienia
 
-`~/.config/rustblox/client.conf` (Windows: `%APPDATA%\RustBlox\client.conf`). Cztery rzeczy: czy
-karta powitalna została zamknięta, która zakładka była otwarta, jaka komenda `--player` była użyta
-i gry, które uruchomiłeś (półka „Recently played").
+`~/.config/rustblox/client.conf` (Windows: `%APPDATA%\RustBlox\client.conf`). To, czy karta
+powitalna została zamknięta, która zakładka była otwarta, jaka komenda `--player` była użyta, gry,
+które uruchomiłeś (półka „Recently played"), oraz trzy przełączniki z ekranu ustawień: obrazki,
+cieniowanie i tekstura.
 Zwykły plik tekstowy — można skasować. `--no-config` go ignoruje.
+
+Wszystko to da się zmienić **bez edytowania pliku**: naciśnij `,` (przecinek) — otworzy się ekran
+ustawień. Strzałkami wybierasz wiersz, `Enter` albo `Spacja` go zmienia, a plik zapisuje się od
+razu, więc zamknięcie okna niczego nie cofa.
 
 ---
 
@@ -171,7 +178,8 @@ Zwykły plik tekstowy — można skasować. `--no-config` go ignoruje.
 ```console
 --place <plik>     otwórz plik .rbxlx/.rbxl od razu w widoku 3D
 --cookie <wartość> ciasteczko .ROBLOSECURITY (albo zmienna ROBLOSECURITY)
---page <nazwa>     home, discover, avatar, friends, profile, game, user, help, place
+--page <nazwa>     home, discover, avatar, friends, profile, game, user, help,
+                   settings, shop, place
 --universe <id>    które doświadczenie pokazać na stronie gry
 --user <id>        kogo pokazać na stronie gracza
 --player <komenda> czym otwierać linki roblox:// (np. sober)

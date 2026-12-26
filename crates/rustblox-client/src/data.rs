@@ -5,7 +5,7 @@
 //! from two sources: the place files on this machine, and the same public HTTPS endpoints the
 //! website uses. Nothing here touches the game protocol; that line is described in the README.
 
-use rustblox_api::{Client, Json, GAMES_API};
+use rustblox_api::{Client, Json, AVATAR_API, CATALOG_API, GAMES_API};
 use rustblox_core::Result;
 use rustblox_render::Scene;
 
@@ -415,6 +415,219 @@ pub fn parse_game_list(json: &Json) -> Vec<GameRow> {
     rows
 }
 
+/// One item from the avatar shop, as `catalog.roblox.com` describes it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct CatalogItem {
+    /// The asset (or bundle) id, which is also what the website's URL takes.
+    pub id: u64,
+    /// What it is called.
+    pub name: String,
+    /// Who made it.
+    pub creator: String,
+    /// Price in Robux; zero when it is free.
+    pub price: u64,
+    /// "Free", "off sale", "no resellers" — empty when the price says it all.
+    pub price_note: String,
+    /// "Hair", "Gear", "Bundle", … — the kind of thing it is.
+    pub kind: String,
+    /// How many people favourited it.
+    pub favourites: i64,
+    /// Whether it is a limited (only resellable copies exist).
+    pub limited: bool,
+}
+
+impl CatalogItem {
+    /// The item's page on the website.
+    pub fn url(&self) -> String {
+        if self.kind == "Bundle" {
+            format!("https://www.roblox.com/bundles/{}", self.id)
+        } else {
+            format!("https://www.roblox.com/catalog/{}", self.id)
+        }
+    }
+
+    /// The price, in the words the shop uses.
+    pub fn price_line(&self) -> String {
+        if !self.price_note.is_empty() {
+            return self.price_note.clone();
+        }
+        if self.price == 0 {
+            "Free".to_string()
+        } else {
+            format!("{} R$", self.price)
+        }
+    }
+}
+
+/// The shop categories, as `(label, the value of the `Category` parameter)`.
+pub const CATALOG_CATEGORIES: [(&str, u32); 6] = [
+    ("Featured", 0),
+    ("All", 1),
+    ("Clothing", 3),
+    ("Body parts", 4),
+    ("Gear", 5),
+    ("Accessories", 11),
+];
+
+/// One category of the shop (`catalog.roblox.com/v1/search/items/details`).
+pub fn fetch_catalog(category: u32, cookie: Option<&str>) -> Result<Vec<CatalogItem>> {
+    let url = format!(
+        "{}/v1/search/items/details?Category={}&Limit=24&SortType=2",
+        CATALOG_API, category
+    );
+    let json = client(cookie).get_json(url)?;
+    Ok(parse_catalog(&json))
+}
+
+/// Reads the shop's answer: `{"data": [ … ]}`, with `Asset` and `Bundle` items mixed.
+pub fn parse_catalog(json: &Json) -> Vec<CatalogItem> {
+    let items = match json.get("data").and_then(Json::as_array) {
+        Some(items) => items,
+        None => return Vec::new(),
+    };
+    let mut rows = Vec::new();
+    for item in items {
+        let name = item.string_at("name").unwrap_or_default().to_string();
+        let id = item
+            .i64_at("id")
+            .or_else(|| item.i64_at("assetId"))
+            .unwrap_or(0)
+            .max(0) as u64;
+        if name.is_empty() || id == 0 {
+            continue;
+        }
+        let kind = match item.string_at("itemType") {
+            Some("Bundle") => "Bundle".to_string(),
+            _ => match item.i64_at("assetType") {
+                Some(kind) => asset_type_name(kind).to_string(),
+                None => item
+                    .string_at("assetType")
+                    .unwrap_or("Asset")
+                    .to_string(),
+            },
+        };
+        let restricted = item
+            .get("itemRestrictions")
+            .and_then(Json::as_array)
+            .map(|list| {
+                list.iter().any(|flag| {
+                    matches!(
+                        flag.as_str().unwrap_or_default(),
+                        "Limited" | "LimitedUnique"
+                    )
+                })
+            })
+            .unwrap_or(false);
+        let price = item
+            .i64_at("price")
+            .or_else(|| item.i64_at("lowestPrice"))
+            .unwrap_or(0)
+            .max(0) as u64;
+        rows.push(CatalogItem {
+            id,
+            name,
+            creator: item
+                .string_at("creatorName")
+                .or_else(|| item.get("creator").and_then(|creator| creator.string_at("name")))
+                .unwrap_or_default()
+                .to_string(),
+            price,
+            price_note: match item.string_at("priceStatus") {
+                Some("Free") => "Free".to_string(),
+                Some("OffSale") => "off sale".to_string(),
+                Some("NoResellers") => "no resellers".to_string(),
+                _ => String::new(),
+            },
+            kind,
+            favourites: item.i64_at("favoriteCount").unwrap_or(0),
+            limited: restricted,
+        });
+    }
+    rows
+}
+
+/// The names Roblox uses for avatar asset types, for the ones a shop row can show.
+fn asset_type_name(id: i64) -> &'static str {
+    match id {
+        2 => "T-Shirt",
+        8 => "Hat",
+        11 => "Shirt",
+        12 => "Pants",
+        17 => "Head",
+        18 => "Face",
+        19 => "Gear",
+        25 => "Arms",
+        26 => "Legs",
+        27 => "Torso",
+        41 => "Hair",
+        42 => "Face accessory",
+        43 => "Neck accessory",
+        44 => "Shoulder accessory",
+        45 => "Front accessory",
+        46 => "Back accessory",
+        47 => "Waist accessory",
+        48..=56 => "Animation",
+        61 => "Emote",
+        64 => "T-Shirt",
+        65 => "Shirt",
+        66 => "Pants",
+        _ => "Asset",
+    }
+}
+
+/// One item somebody is wearing, from `avatar.roblox.com`.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct WornItem {
+    /// The asset id.
+    pub id: u64,
+    /// What it is called.
+    pub name: String,
+    /// "Hair", "Shirt", …
+    pub kind: String,
+}
+
+/// What a user is wearing (`avatar.roblox.com/v1/users/{id}/avatar`) — public for any user.
+pub fn fetch_worn(user_id: u64, cookie: Option<&str>) -> Result<Vec<WornItem>> {
+    let url = format!("{}/v1/users/{}/avatar", AVATAR_API, user_id);
+    let json = client(cookie).get_json(url)?;
+    Ok(parse_worn(&json))
+}
+
+/// Reads the `assets` list of an avatar: each entry has a name and an asset type object.
+pub fn parse_worn(json: &Json) -> Vec<WornItem> {
+    let assets = match json.get("assets").and_then(Json::as_array) {
+        Some(assets) => assets,
+        None => return Vec::new(),
+    };
+    let mut worn = Vec::new();
+    for asset in assets {
+        let name = asset.string_at("name").unwrap_or_default().to_string();
+        if name.is_empty() {
+            continue;
+        }
+        let kind = asset
+            .get("assetType")
+            .and_then(|kind| kind.string_at("name"))
+            .map(|name| name.to_string())
+            .unwrap_or_else(|| {
+                asset
+                    .i64_at("assetTypeId")
+                    .map(|id| asset_type_name(id).to_string())
+                    .unwrap_or_else(|| "Asset".to_string())
+            });
+        worn.push(WornItem {
+            id: asset
+                .i64_at("id")
+                .or_else(|| asset.i64_at("currentVersionId"))
+                .unwrap_or(0)
+                .max(0) as u64,
+            name,
+            kind,
+        });
+    }
+    worn
+}
+
 /// Game details for a set of universes (`games.roblox.com/v1/games`).
 pub fn fetch_games(universe_ids: &[u64], cookie: Option<&str>) -> Result<Vec<GameRow>> {
     let games = client(cookie).games(universe_ids)?;
@@ -522,6 +735,48 @@ mod tests {
     fn an_unrecognised_response_is_an_empty_list() {
         let json = rustblox_api::json::parse(r#"{"errors":[{"message":"nope"}]}"#).unwrap();
         assert!(parse_game_list(&json).is_empty());
+    }
+
+    #[test]
+    fn reads_the_shop_list_including_bundles() {
+        let json = rustblox_api::json::parse(
+            r#"{"data":[
+                {"id":527373900,"itemType":"Asset","assetType":42,"name":"Restless Souls Bandana",
+                 "creatorName":"Roblox","price":300,"favoriteCount":15943,"itemRestrictions":[]},
+                {"id":192,"itemType":"Bundle","name":"Korblox Deathspeaker","creatorName":"Roblox",
+                 "price":17000,"itemRestrictions":["Limited"]},
+                {"id":63690008,"itemType":"Asset","assetType":41,"name":"Pal Hair","price":0,
+                 "priceStatus":"Free","itemRestrictions":[]},
+                {"id":0,"name":"dropped: no id"}
+            ]}"#,
+        )
+        .unwrap();
+        let rows = parse_catalog(&json);
+        assert_eq!(rows.len(), 3);
+        assert_eq!(rows[0].kind, "Face accessory");
+        assert_eq!(rows[0].price_line(), "300 R$");
+        assert_eq!(rows[0].url(), "https://www.roblox.com/catalog/527373900");
+        assert_eq!(rows[1].kind, "Bundle");
+        assert!(rows[1].limited, "a limited item is marked as one");
+        assert_eq!(rows[1].url(), "https://www.roblox.com/bundles/192");
+        assert_eq!(rows[2].kind, "Hair");
+        assert_eq!(rows[2].price_line(), "Free");
+    }
+
+    #[test]
+    fn reads_what_a_user_is_wearing() {
+        let json = rustblox_api::json::parse(
+            r#"{"playerAvatarType":"R15","assets":[
+                {"id":1,"name":"Pal Hair","assetType":{"id":41,"name":"Hair"}},
+                {"id":11,"name":"Blue Shirt","assetTypeId":11},
+                {"id":0,"name":""}
+            ]}"#,
+        )
+        .unwrap();
+        let worn = parse_worn(&json);
+        assert_eq!(worn.len(), 2);
+        assert_eq!(worn[0].kind, "Hair");
+        assert_eq!(worn[1].kind, "Shirt", "an id is enough to name the kind");
     }
 
     #[test]

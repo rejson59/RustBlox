@@ -89,6 +89,9 @@ The home page now covers what you see when you are *not* in a game: charts, icon
 friends, profiles, experiences and server lists, all from the same HTTPS endpoints the website
 calls. What is left is the interactive half:
 
+* ~~The avatar shop and the wardrobe~~ — done: `b` browses `catalog.roblox.com` by category, the
+  avatar page lists what the account wears (`avatar.roblox.com`), and `Enter` opens the item on the
+  website. *Buying and wearing* still happen there: they need a signed-in `POST` and a CSRF token.
 * Presence and notifications: who is in a game right now, the notification tray, a badge on the
   Friends tab.
 * Share links on an experience page (the join hand-off itself landed in v0.3), and a place-file

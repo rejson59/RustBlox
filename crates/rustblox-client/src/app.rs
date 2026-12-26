@@ -5,7 +5,9 @@
 //! deliberately separate from drawing and from the terminal, so it can be driven head-lessly in
 //! tests: [`App::handle`] takes a [`Key`] and returns a [`Command`] the event loop has to act on.
 
-use crate::data::{self, Account, FriendRow, GameRow, PlaceEntry, ServerRow, UserProfile};
+use crate::data::{
+    self, Account, CatalogItem, FriendRow, GameRow, PlaceEntry, ServerRow, UserProfile, WornItem,
+};
 use crate::launch::{self, Launch};
 use crate::terminal::Key;
 use crate::theme;
@@ -37,6 +39,8 @@ pub enum Page {
     Help,
     /// The switches this client offers, remembered between runs.
     Settings,
+    /// The avatar shop: what the catalog sells, straight from `catalog.roblox.com`.
+    Shop,
     /// A loaded place, with the live 3D viewport — the closest thing to being in the game.
     Place,
 }
@@ -57,6 +61,7 @@ impl Page {
             Page::User => "Player",
             Page::Help => "Help",
             Page::Settings => "Settings",
+            Page::Shop => "Shop",
             Page::Place => "Place",
         }
     }
@@ -78,6 +83,7 @@ impl Page {
             Page::User => "user",
             Page::Help => "help",
             Page::Settings => "settings",
+            Page::Shop => "shop",
             Page::Place => "place",
         }
     }
@@ -118,6 +124,8 @@ pub enum Hit {
     OpenUrl,
     /// One line of the settings list: select it and change it.
     Setting(usize),
+    /// One item on the shop page: select it and open its page on the website.
+    Shop(usize),
 }
 
 /// How many switches the Settings page lists.
@@ -209,6 +217,8 @@ enum Job {
     Servers { universe_id: u64, cookie: Option<String> },
     User { user_id: u64, cookie: Option<String> },
     PlaceId { universe_id: u64, cookie: Option<String> },
+    Catalog { category: u32, cookie: Option<String> },
+    Worn { user_id: u64, cookie: Option<String> },
 }
 
 /// What the background work produced.
@@ -220,6 +230,8 @@ enum JobDone {
     Servers { universe_id: u64, result: Result<Vec<ServerRow>> },
     User { user_id: u64, result: Result<UserProfile> },
     PlaceId { universe_id: u64, result: Result<u64> },
+    Catalog { category: u32, result: Result<Vec<CatalogItem>> },
+    Worn { user_id: u64, result: Result<Vec<WornItem>> },
 }
 
 /// The whole client state.
@@ -304,8 +316,26 @@ pub struct App {
     pub welcome_again: bool,
     /// Whether thumbnails are downloaded at all (the Settings page can turn them off).
     pub thumbnails: bool,
+    /// Whether the network is off limits (`--offline`), which every fetch checks.
+    pub offline: bool,
     /// Which settings row is selected.
     pub settings_cursor: usize,
+    /// The shop, as the catalog last returned it.
+    pub catalog: Vec<CatalogItem>,
+    /// Why the shop is empty.
+    pub catalog_error: Option<String>,
+    /// Whether a catalog request is in flight.
+    pub catalog_loading: bool,
+    /// Which shop row is selected.
+    pub catalog_cursor: usize,
+    /// Which entry of [`data::CATALOG_CATEGORIES`] the shop is showing.
+    pub catalog_category: usize,
+    /// What the signed-in account is wearing, once the avatar API answered.
+    pub worn: Option<Vec<WornItem>>,
+    /// Why the wardrobe is empty.
+    pub worn_error: Option<String>,
+    /// Whether the wardrobe request is in flight.
+    pub worn_loading: bool,
     /// Set when a setting changed, so the event loop can write the file.
     pub settings_dirty: bool,
     /// Whether the frame has to be repainted; cleared by [`crate::view::frame`].
@@ -378,8 +408,17 @@ impl App {
             welcome: false,
             welcome_again: false,
             thumbnails: true,
+            offline: false,
             settings_cursor: 0,
             settings_dirty: false,
+            catalog: Vec::new(),
+            catalog_error: None,
+            catalog_loading: false,
+            catalog_cursor: 0,
+            catalog_category: 0,
+            worn: None,
+            worn_error: None,
+            worn_loading: false,
             dirty: true,
             viewport_key: None,
             viewport_lines: Vec::new(),
@@ -476,6 +515,7 @@ impl App {
             Page::Discover => self.visible_games().len(),
             Page::Friends => self.friends.len(),
             Page::Settings => SETTINGS_ROWS,
+            Page::Shop => self.catalog.len(),
             _ => 0,
         }
     }
@@ -487,6 +527,7 @@ impl App {
             Page::Discover => self.discover_cursor,
             Page::Friends => self.friends_cursor,
             Page::Settings => self.settings_cursor,
+            Page::Shop => self.catalog_cursor,
             _ => 0,
         }
     }
@@ -497,6 +538,7 @@ impl App {
             Page::Discover => self.discover_cursor = value,
             Page::Friends => self.friends_cursor = value,
             Page::Settings => self.settings_cursor = value,
+            Page::Shop => self.catalog_cursor = value,
             _ => {}
         }
     }
@@ -571,6 +613,10 @@ impl App {
                 self.settings_cursor = index;
                 self.toggle_setting(index);
             }
+            Hit::Shop(index) => {
+                self.catalog_cursor = index;
+                self.open_catalog_item(index);
+            }
         }
     }
 
@@ -622,6 +668,70 @@ impl App {
         self.scroll = 0;
         self.clamp_cursor();
         Command::None
+    }
+
+    /// The shop category that is showing.
+    pub fn category(&self) -> (String, u32) {
+        let (label, value) = data::CATALOG_CATEGORIES
+            .get(self.catalog_category)
+            .copied()
+            .unwrap_or(data::CATALOG_CATEGORIES[0]);
+        (label.to_string(), value)
+    }
+
+    /// Moves the shop to another category and asks for it.
+    pub fn change_category(&mut self, delta: i32) {
+        let count = data::CATALOG_CATEGORIES.len() as i32;
+        let next = (self.catalog_category as i32 + delta).rem_euclid(count);
+        self.catalog_category = next as usize;
+        self.catalog = Vec::new();
+        self.catalog_cursor = 0;
+        self.start_catalog_fetch();
+        let (label, _) = self.category();
+        self.status = format!("shop: {}", label);
+    }
+
+    /// Asks for the selected shop category.
+    pub fn start_catalog_fetch(&mut self) {
+        let (label, _) = self.category();
+        if self.offline {
+            self.catalog_loading = false;
+            self.catalog_error = Some("offline: the shop needs the network".to_string());
+            self.status = "offline: --offline never touches the network".to_string();
+            return;
+        }
+        self.catalog_loading = true;
+        self.catalog_error = None;
+        self.status = format!("loading the {} items…", label);
+        let category = self.category().1;
+        self.spawn(Job::Catalog { category, cookie: self.cookie.clone() });
+    }
+
+    /// Opens the selected item's page in the browser — buying stays on the website.
+    pub fn open_catalog_item(&mut self, index: usize) {
+        let item = match self.catalog.get(index) {
+            Some(item) => item.clone(),
+            None => {
+                self.status = "nothing selected in the shop".to_string();
+                return;
+            }
+        };
+        self.status = format!("{} — {} on roblox.com", item.name, item.price_line());
+        self.pending_url = Some(item.url());
+    }
+
+    /// Asks what the signed-in account is wearing.
+    pub fn start_worn_fetch(&mut self) {
+        let user_id = match &self.account {
+            Some(account) => account.id,
+            None => return,
+        };
+        if self.worn_loading || self.offline {
+            return;
+        }
+        self.worn_loading = true;
+        self.worn_error = None;
+        self.spawn(Job::Worn { user_id, cookie: self.cookie.clone() });
     }
 
     /// Changes one row of the settings page and remembers that the file has to be rewritten.
@@ -879,6 +989,14 @@ impl App {
                     universe_id,
                     result: data::fetch_place_id(universe_id, cookie.as_deref()),
                 },
+                Job::Catalog { category, cookie } => JobDone::Catalog {
+                    category,
+                    result: data::fetch_catalog(category, cookie.as_deref()),
+                },
+                Job::Worn { user_id, cookie } => JobDone::Worn {
+                    user_id,
+                    result: data::fetch_worn(user_id, cookie.as_deref()),
+                },
             };
             let _ = sender.send(done);
             let _ = cookie;
@@ -1054,6 +1172,41 @@ impl App {
                         }
                     }
                 }
+                JobDone::Catalog { category, result } => {
+                    self.catalog_loading = false;
+                    // A late answer for a category the user already moved away from is dropped.
+                    if category == self.category().1 {
+                        match result {
+                            Ok(items) => {
+                                self.status = format!("{} items in the {}", items.len(), self.category().0);
+                                self.catalog = items;
+                                self.catalog_error = None;
+                                self.catalog_cursor = 0;
+                            }
+                            Err(error) => {
+                                self.catalog_error = Some(error.to_string());
+                                self.status = "the shop is unavailable".to_string();
+                            }
+                        }
+                        self.clamp_cursor();
+                    }
+                }
+                JobDone::Worn { user_id, result } => {
+                    self.worn_loading = false;
+                    if self.account.as_ref().map(|account| account.id) == Some(user_id) {
+                        match result {
+                            Ok(items) => {
+                                self.worn = Some(items);
+                                self.worn_error = None;
+                            }
+                            Err(error) => {
+                                self.worn_error = Some(error.to_string());
+                                self.worn = Some(Vec::new());
+                            }
+                        }
+                        self.dirty = true;
+                    }
+                }
                 JobDone::PlaceId { universe_id, result } => {
                     if Some(universe_id) == self.detail_universe {
                         match result {
@@ -1107,6 +1260,13 @@ impl App {
             self.dirty = true;
         }
         self.request_visible_thumbs();
+        // The avatar page shows what the account is wearing, which is a public lookup.
+        if matches!(self.page, Page::Avatar | Page::Profile)
+            && self.worn.is_none()
+            && !self.worn_loading
+        {
+            self.start_worn_fetch();
+        }
     }
 
     // ---------------------------------------------------------------------------------
@@ -1160,6 +1320,16 @@ impl App {
             }
             Key::Char('/') => {
                 self.search = Some(self.filter.clone());
+                return Command::None;
+            }
+            Key::Char('b') => {
+                self.return_page = if self.page.is_tab() { self.page } else { self.return_page };
+                self.page = Page::Shop;
+                self.scroll = 0;
+                self.clamp_cursor();
+                if self.catalog.is_empty() && !self.catalog_loading {
+                    self.start_catalog_fetch();
+                }
                 return Command::None;
             }
             Key::Char(',') => {
@@ -1220,6 +1390,18 @@ impl App {
             },
             Page::Help => match key {
                 Key::Escape | Key::Char('q') | Key::Enter => return self.back(),
+                _ => {}
+            },
+            Page::Shop => match key {
+                Key::Up | Key::Char('k') => self.move_cursor(-1),
+                Key::Down | Key::Char('j') => self.move_cursor(1),
+                Key::Left | Key::Char('h') => self.change_category(-1),
+                Key::Right | Key::Char('l') => self.change_category(1),
+                Key::Enter | Key::Char('o') => {
+                    let index = self.catalog_cursor;
+                    self.open_catalog_item(index);
+                }
+                Key::Escape | Key::Char('q') => return self.back(),
                 _ => {}
             },
             Page::Settings => match key {
@@ -1846,6 +2028,38 @@ mod tests {
         app.thumbnails = false;
         app.request_visible_thumbs();
         assert_eq!(app.thumbs.pending(), wanted, "nothing new is asked for");
+    }
+
+    #[test]
+    fn the_shop_opens_with_b_and_moves_between_categories() {
+        let mut app = app();
+        app.offline = true; // no requests are started, so the test never touches the network
+        app.handle(Key::Char('b'));
+        assert_eq!(app.page, Page::Shop);
+        assert!(app.catalog_error.is_some(), "offline says so instead of pretending");
+        assert_eq!(app.category().0, "Featured");
+        app.handle(Key::Char('l'));
+        assert_eq!(app.category().0, "All");
+        app.handle(Key::Char('h'));
+        app.handle(Key::Char('h'));
+        assert_eq!(app.category().0, "Accessories", "the categories wrap around");
+        app.handle(Key::Char('q'));
+        assert_eq!(app.page, Page::Home);
+    }
+
+    #[test]
+    fn opening_a_shop_item_hands_its_page_to_the_browser() {
+        let mut app = app();
+        app.offline = true;
+        app.page = Page::Shop;
+        app.catalog = vec![
+            CatalogItem { id: 42, name: "Pal Hair".to_string(), ..CatalogItem::default() },
+            CatalogItem { id: 7, name: "Korblox Deathspeaker".to_string(), kind: "Bundle".to_string(), ..CatalogItem::default() },
+        ];
+        app.catalog_cursor = 1;
+        app.handle(Key::Enter);
+        assert_eq!(app.pending_url.as_deref(), Some("https://www.roblox.com/bundles/7"));
+        assert!(app.status.contains("Korblox Deathspeaker"));
     }
 
     #[test]

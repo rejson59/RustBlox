@@ -93,10 +93,18 @@ they already played in Roblox, then the charts. Only the middle shelf needs no n
 place ids were written to the config file the first time each game was launched.
 
 The pages are `Home` (continue playing, recently played, the charts, friends), `Discover` (the same chart as a
-grid), `Avatar`, `Friends`, `Profile`, and the detail pages `Game` (an experience and its public
-servers), `User`, `Help` and `Place` (the viewport). Five of them are tabs, which is why the top
-bar can be drawn from a single `TABS` array, and details remember the tab they were opened from so
-`Esc` goes back there.
+grid), `Avatar` (plus what the account is wearing), `Friends`, `Profile`, the shop (`b`), the
+settings (`,`), and the detail pages `Game` (an experience and its public servers), `User`, `Help`
+and `Place` (the viewport). Five of them are tabs, which is why the top bar can be drawn from a
+single `TABS` array, and details remember the tab they were opened from so `Esc` goes back there.
+
+The shop and the wardrobe are two more public endpoints, not new machinery: `Shop` asks
+`catalog.roblox.com/v1/search/items/details?Category=…` (the category list is `CATALOG_CATEGORIES`,
+the parser accepts both `Asset` and `Bundle` entries and marks limiteds) and `Avatar` asks
+`avatar.roblox.com/v1/users/{id}/avatar` for the `assets` list. Both jobs ride the same channel as
+the charts, answer into the app state, and are dropped if the user already moved on — a late
+category answer is ignored rather than painted. Buying and wearing stay on the website: that needs
+a signed-in `POST` with a CSRF token, which the client does not do.
 
 Images are fetched on worker threads, cached in `Thumbs`, and drawn the moment they arrive: a
 150×150 PNG from `thumbnails.roblox.com` is decoded by `rustblox-codec` and reduced to `▀` cells by

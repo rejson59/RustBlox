@@ -352,6 +352,7 @@ mod tests {
             Page::Profile,
             Page::Help,
             Page::Settings,
+            Page::Shop,
         ] {
             app.page = page;
             let text = frame(&mut app);

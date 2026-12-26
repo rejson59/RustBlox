@@ -187,11 +187,13 @@ popular right now, and who of your friends is around.
 |---|---|---|
 | **Home** | continue playing, **recently played in Roblox**, the charts, friends | the local place files, the games you launched, `games.roblox.com`, `friends.roblox.com` |
 | **Discover** | the charts as a card grid, filtered with `/` | `games.roblox.com/v1/games/list` |
-| **Avatar** | your avatar headshot, name, join date, about text | `thumbnails.roblox.com/v1/users/avatar-headshot` |
+| **Avatar** | your avatar headshot, name, join date, about text, and **what the account is wearing** | `thumbnails.roblox.com/v1/users/avatar-headshot`, `avatar.roblox.com/v1/users/{id}/avatar` |
 | **Friends** | your friends, with their headshots | `friends.roblox.com/v1/users/{id}/friends` |
 | **Profile** | account facts and the places on this machine | the cookie, the filesystem |
 | **Experience** (`Enter` on a card) | icon, creator, visits, genre, description, and the public servers with their capacity and ping | `games.roblox.com/v1/games`, `…/servers/Public` |
 | **Player** (`Enter` on a friend) | their profile | `users.roblox.com/v1/users/{id}` |
+| **Shop** (`b`) | the avatar shop by category — name, kind, creator, price, limited marks | `catalog.roblox.com/v1/search/items/details` |
+| **Settings** (`,`) | thumbnails, shading, the texture, the `roblox://` opener, and the card — saved as you change them | `~/.config/rustblox/client.conf` |
 | **Help** (`?`) | every key, and what is real and what is not | — |
 | **Place** (`Enter` on a place, or `--place`) | the live 3D viewport | the place file, `rustblox-render` |
 
@@ -245,6 +247,8 @@ The keys worth memorising are six:
 | `Enter` | open the selected game, place or friend; on an experience page it is the same as `p` |
 | `p` / `Enter` | play the open experience in the real Roblox client (see the hand-off below) |
 | `o` | open that experience's page on roblox.com in the browser — the rest of the site, unchanged |
+| `b` | the avatar shop: `h`/`l` change category, `Enter` opens the item on roblox.com |
+| `,` | the settings: thumbnails, shading, texture, the player command, the welcome card |
 | 🖱 | click a tab, a card, a server or ▶ PLAY; the wheel moves the selection |
 | `/` | search places and games |
 | `?` | every key, plus what is and is not real here |
@@ -253,10 +257,11 @@ The mouse works: clicks hit the tabs, the cards, the servers and the ▶ PLAY bu
 walks the selection (a grid row on Home and Discover, one server on an experience page). It is SGR
 mouse reporting, i.e. the terminal's own protocol — no window system involved.
 
-The client remembers four things in `~/.config/rustblox/client.conf` (Windows:
+The client remembers these in `~/.config/rustblox/client.conf` (Windows:
 `%APPDATA%\RustBlox\client.conf`, macOS: `~/Library/Application Support/RustBlox/client.conf`):
-that the welcome card was seen, which tab was open, the `--player` command, and the games you
-launched ("Recently played"). It is a plain text
+that the welcome card was seen, which tab was open, the `--player` command, the games you
+launched ("Recently played"), and the switches on the Settings page (`icons`, `shading`,
+`texture`). It is a plain text
 file, safe to edit or delete; `--no-config` ignores it entirely, and `--still` never touches it.
 
 Signing in is optional: without a cookie the Home page still opens your places and the charts, and
@@ -324,8 +329,8 @@ Rendering is plain CPU work with no GPU, no display and no Roblox installation:
 | Textures | object-space UVs, planar per-face mapping, bilinear wrapping, `StudsPerTile` |
 | Renderer | z-buffered software rasteriser, near-plane clipping, flat + lambert shading, sky gradient |
 | Output | PNG (own encoder), Wavefront OBJ with `vt`, 24-bit ANSI in the terminal |
-| Client | tabbed home page (Home, Discover, Avatar, Friends, Profile), chart cards with real icons, avatars and headshots decoded from PNG, experience pages with server lists, live viewport (orbit/zoom/shading/texture), help |
-| Web API | authenticated user, user by id/name, friends, games (list + details), public servers, avatar headshots and game icons |
+| Client | tabbed home page (Home, Discover, Avatar, Friends, Profile), chart cards with real icons, avatars and headshots decoded from PNG, experience pages with server lists, the avatar shop, a settings page, live viewport (orbit/zoom/shading/texture), help |
+| Web API | authenticated user, user by id/name, friends, games (list + details), public servers, avatar headshots and game icons, the catalog (`catalog.roblox.com`), what a user is wearing (`avatar.roblox.com`) |
 | Open Cloud | DataStore reads, Messaging Service publishes |
 | Dependencies | **zero** — no build scripts, no `unsafe` |
 | Not implemented | meshes, terrain, physics, Luau execution, live sessions |
