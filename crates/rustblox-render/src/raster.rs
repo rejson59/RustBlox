@@ -504,8 +504,8 @@ mod tests {
 
     /// The mean brightness of the middle of the frame, where the test boxes sit.
     fn centre_brightness(image: &Image) -> f32 {
-        let mut total = 0.0;
-        let mut count = 0.0;
+        let mut total = 0.0_f32;
+        let mut count = 0.0_f32;
         for y in 20..44 {
             for x in 20..44 {
                 let (r, g, b) = image.pixel(x, y);
