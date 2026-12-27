@@ -238,6 +238,17 @@ mod tests {
     use super::*;
     use rustblox_core::CFrame;
 
+    /// Colours computed twice can differ in the last bit on another architecture, so compare
+    /// with a tolerance rather than exactly.
+    fn close_color(a: Color3, b: Color3) -> bool {
+        (a.r - b.r).abs() < 1e-5 && (a.g - b.g).abs() < 1e-5 && (a.b - b.b).abs() < 1e-5
+    }
+
+    /// The same for a direction.
+    fn close_vector(a: Vector3, b: Vector3) -> bool {
+        (a - b).length() < 1e-5
+    }
+
     fn lighting_with(clock: f32, brightness: f32) -> Lighting {
         Lighting { clock_time: clock, brightness, ..Lighting::default() }
     }
@@ -315,8 +326,13 @@ mod tests {
         assert_eq!((options.width, options.height), (64, 32), "the size is the caller's");
         assert_eq!(options.hemisphere, 0.5, "the look is the caller's");
         assert_eq!(options.supersample, 2);
-        assert_eq!(options.sky_top, lighting.sky().0);
-        assert_eq!(options.light_direction, lighting.sun_direction());
+        assert!(close_color(options.sky_top, lighting.sky().0), "sky {:?}", options.sky_top);
+        assert!(close_color(options.sky_bottom, lighting.sky().1));
+        assert!(
+            close_vector(options.light_direction, lighting.sun_direction()),
+            "sun {:?}",
+            options.light_direction
+        );
         assert_eq!(options.fog_color, Some(lighting.fog_color));
         assert_eq!(options.fog, 3.0 / 400.0, "the place asked for fog, so it wins");
 
@@ -343,8 +359,13 @@ mod tests {
         assert_eq!(options.sun_glow, 0.0, "nor a sun disc");
         assert_eq!(options.supersample, 1, "nor pixels to supersample");
         // The light itself is the place's: dusk, and the fog it asked for.
-        assert_eq!(options.sky_top, evening.sky().0);
-        assert_eq!(options.light_direction, evening.sun_direction());
+        assert!(close_color(options.sky_top, evening.sky().0), "sky {:?}", options.sky_top);
+        assert!(close_color(options.sky_bottom, evening.sky().1));
+        assert!(
+            close_vector(options.light_direction, evening.sun_direction()),
+            "sun {:?}",
+            options.light_direction
+        );
         assert_eq!(options.fog, 3.0 / 300.0);
     }
 
