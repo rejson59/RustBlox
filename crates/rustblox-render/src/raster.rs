@@ -41,6 +41,8 @@ pub struct RenderOptions {
     pub light_direction: Vector3,
     /// The colour of the sunlight, multiplied into every shaded face.
     pub light_color: Color3,
+    /// How strongly the sun shows in the sky, `0.0`..=`1.0`. Zero is a plain gradient.
+    pub sun_glow: f32,
     /// How dark the shadows go, `0.0` for none and `1.0` for a third of the light lost.
     ///
     /// Off by default: a shadow map costs a pass over the scene and a lookup per pixel, which the
@@ -80,6 +82,7 @@ impl Default for RenderOptions {
             ambient: 0.32,
             light_direction: LIGHT_DIRECTION,
             light_color: Color3::from_rgb(255, 255, 255),
+            sun_glow: 0.0,
             shadows: 0.0,
             hemisphere: 0.0,
             fog: 0.0,
@@ -187,28 +190,57 @@ fn render_once(scene: &Scene, options: &RenderOptions) -> Image {
     let width = options.width.max(1);
     let height = options.height.max(1);
     let mut image = Image::new(width, height);
-
-    // Sky gradient.
-    let last_row = (height - 1).max(1) as f32;
-    for y in 0..height {
-        let blend = y as f32 / last_row;
-        let sky = options.sky_top.lerp(options.sky_bottom, blend);
-        for x in 0..width {
-            image.set_pixel(x, y, sky);
-        }
-    }
-
-    let mut depth_buffer = vec![f32::INFINITY; width as usize * height as usize];
     let camera = options.camera;
     let fov_scale = camera.focal_length(height as f32);
     let half_width = width as f32 * 0.5;
     let half_height = height as f32 * 0.5;
-    // A zero direction would light nothing at all; fall back to the built-in light instead.
+    let (right, up, forward) = camera.basis();
+
+    // The sun, before anything else: the sky needs it and so does every face.
     let light = if options.light_direction.dot(options.light_direction) > 0.0 {
         options.light_direction.unit()
     } else {
         LIGHT_DIRECTION.unit()
     };
+    let to_sun = -light;
+    // How each of the camera's axes points relative to the sun, so a sky pixel can be tested
+    // without normalising its ray: most pixels are nowhere near the sun and cost almost nothing.
+    let sun_right = right.dot(to_sun);
+    let sun_up = up.dot(to_sun);
+    let sun_forward = forward.dot(to_sun);
+
+    // Sky gradient, with the sun standing in it where the place put it.
+    let glow = options.sun_glow.clamp(0.0, 1.0);
+    let halo_colour = options.light_color.lerp(Color3::from_rgb(255, 255, 248), 0.6);
+    let last_row = (height - 1).max(1) as f32;
+    for y in 0..height {
+        let blend = y as f32 / last_row;
+        let sky = options.sky_top.lerp(options.sky_bottom, blend);
+        for x in 0..width {
+            let mut pixel = sky;
+            if glow > 0.0 {
+                // The ray this pixel looks along, in world space.
+                let dx = (x as f32 + 0.5 - half_width) / fov_scale;
+                let dy = (half_height - (y as f32 + 0.5)) / fov_scale;
+                // The cosine of the angle to the sun, without the square root: `raw` is that
+                // cosine times the length of the ray, and the rays are already mostly unit-ish.
+                let raw = sun_right * dx + sun_up * dy + sun_forward;
+                let length_squared = dx * dx + dy * dy + 1.0;
+                // `0.6` squared: only the sky around the sun needs the expensive part, and most of
+                // the frame is not it.
+                if raw > 0.0 && raw * raw > 0.36 * length_squared {
+                    let facing = (raw / length_squared.sqrt()).clamp(-1.0, 1.0);
+                    let halo = facing.powf(24.0) * 0.55;
+                    let disc = if facing > 0.9993 { 0.95 } else { 0.0 };
+                    let amount = (halo.max(disc) * glow).clamp(0.0, 1.0);
+                    pixel = pixel.lerp(halo_colour, amount);
+                }
+            }
+            image.set_pixel(x, y, pixel);
+        }
+    }
+
+    let mut depth_buffer = vec![f32::INFINITY; width as usize * height as usize];
     let light_color = options.light_color.clamp();
     let ambient = options.ambient.clamp(0.0, 1.0);
     let hemisphere = options.hemisphere.clamp(0.0, 1.0);
@@ -691,6 +723,32 @@ mod tests {
             "a neon part should not go dark with the place ({} vs {})",
             glowing,
             dim
+        );
+    }
+
+    #[test]
+    fn the_sun_is_drawn_where_the_place_put_it() {
+        let mut options = options(64, 64);
+        assert_eq!(RenderOptions::default().sun_glow, 0.0, "the plain gradient stays plain");
+        options.sun_glow = 1.0;
+        let to_sun = -options.light_direction.unit();
+        // Look straight at the sun: the middle of the frame is where it has to be.
+        let mut at_the_sun = options.clone();
+        at_the_sun.camera = Camera::look_at(Vector3::ZERO, to_sun * 10.0);
+        let lit = render(&Scene::default(), &at_the_sun);
+        // Look the other way: the same gradient, no sun.
+        let mut away = options.clone();
+        away.camera = Camera::look_at(Vector3::ZERO, to_sun * -10.0);
+        let plain = render(&Scene::default(), &away);
+        // Both skies are the same colours, so a sky pixel away from the sun must match exactly.
+        assert_eq!(lit.pixel(0, 63), plain.pixel(0, 63), "the corners are untouched");
+        let (r, g, b) = lit.pixel(32, 32);
+        let (pr, pg, pb) = plain.pixel(32, 32);
+        assert!(
+            r > pr && g > pg && b > pb,
+            "the sun should brighten the middle: {:?} vs {:?}",
+            (r, g, b),
+            (pr, pg, pb)
         );
     }
 

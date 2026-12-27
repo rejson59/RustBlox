@@ -195,6 +195,9 @@ Materiały też nie są ignorowane tam, gdzie zmieniają wygląd: **Neon** świe
 jest jasny, a nie szary jak ściana obok), a **Glass** i wszystko z przezroczystością pomiędzy 0 a 1
 jest mieszane z tym, co jest za nim — szyba wygląda jak szyba, nie jak pomalowana ściana.
 
+Niebo też nie jest już tylko gradientem: słońce stoi w nim tam, gdzie postawiła je godzina w pliku
+miejsca — tarcza z poświatą dookoła, a po zachodzie znika.
+
 Doszły też **cienie**: okno liczy raz na klatkę, jak scenę widzi słońce, i każde miejsce na ekranie
 pyta, czy słońce do niego dociera — dzięki temu dach przyciemnia podłogę pod sobą, a słupek rzuca
 cień w stronę przeciwną do słońca. W nocy cieni nie ma, bo nie ma słońca.

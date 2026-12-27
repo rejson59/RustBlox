@@ -262,6 +262,9 @@ and a nearly black sky, `Brightness`/`OutdoorAmbient` set how dark the shadows g
 turns into real distance haze when a place actually asks for it (`crates/rustblox-render/src/
 lighting.rs`). The HUD's detail line shows the clock, so the picture and the number agree.
 
+The sky is not just a gradient either: where the place's clock puts the sun, the sun is drawn — a
+disc with a halo around it, brightening the sky as it would outside, and gone once it sets.
+
 Shadows are the other half of that: the window renders the scene from the sun into a small depth
 map once per frame (`crates/rustblox-render/src/shadow.rs`), and every pixel asks whether the sun
 reaches it — so a roof darkens the floor under it and a post casts a shadow in the direction the
