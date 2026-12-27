@@ -71,8 +71,10 @@ fn run() -> Result<()> {
     )
     .map_err(|error| rustblox_core::Error::new(format!("opening a window: {}", error)))?;
 
-    // 60 frames a second is plenty for a software renderer, and it leaves the core idle.
-    window.set_fps_target(Duration::from_micros(16_667));
+    // 60 frames a second is plenty for a software renderer, and it leaves the core idle. The
+    // method is deprecated in favour of `set_fps_target`, which only newer releases have.
+    #[allow(deprecated)]
+    window.limit_update_rate(Some(Duration::from_micros(16_667)));
 
     let mut buffer = frame(&scene, &flight, options.width as u32, options.height as u32);
     let mut drawn = 0_usize;
