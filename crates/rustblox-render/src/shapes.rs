@@ -350,6 +350,8 @@ fn push_triangle(
         // [`Scene`](crate::Scene) copies the part's own opacity and glow onto the result.
         opacity: 1.0,
         glow: false,
+        // Turned into world space with the geometry, so the renderer never has to guess.
+        normal: cframe.transform_vector(normal),
     });
 }
 
@@ -412,6 +414,66 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn a_ball_carries_the_spheres_normals_not_its_facets() {
+        let centre = Vector3::new(3.0, 5.0, -7.0);
+        let ball = ball_faces(CFrame::from_position(centre), Vector3::splat(8.0), Color3::grey(1.0), 1.0);
+        assert!(!ball.is_empty());
+        for face in &ball {
+            assert!(
+                (face.normal.length() - 1.0).abs() < 1e-3,
+                "a normal has to be a unit vector, got {}",
+                face.normal.length()
+            );
+            let middle = (face.vertices[0] + face.vertices[1] + face.vertices[2]) * (1.0 / 3.0);
+            let outward = middle - centre;
+            assert!(
+                face.normal.dot(outward) > 0.0,
+                "a normal has to point away from the centre: {:?} vs {:?}",
+                face.normal,
+                outward
+            );
+        }
+        // The normals differ around the ball: that is what makes its shading smooth.
+        let first_ring = &ball[0..BALL_SEGMENTS];
+        assert!(
+            first_ring.iter().any(|a| first_ring.iter().any(|b| a.normal != b.normal)),
+            "the normals vary around the ball"
+        );
+    }
+
+    #[test]
+    fn a_rotated_part_rotates_its_normals_with_it() {
+        let flat = block_faces(CFrame::identity(), Vector3::splat(4.0), Color3::grey(1.0), 1.0);
+        assert!(flat
+            .iter()
+            .any(|face| (face.normal - Vector3::new(0.0, 1.0, 0.0)).length() < 1e-4));
+
+        // A quarter turn would only shuffle a box's own normals, so use 45 degrees about z: what
+        // pointed up now points up and sideways, and what pointed along x does the same.
+        let tipped = block_faces(
+            CFrame::angles(0.0, 0.0, rustblox_core::radians(45.0)),
+            Vector3::splat(4.0),
+            Color3::grey(1.0),
+            1.0,
+        );
+        assert!(
+            !tipped
+                .iter()
+                .any(|face| (face.normal - Vector3::new(0.0, 1.0, 0.0)).length() < 1e-3),
+            "no face points straight up after a 45 degree turn"
+        );
+        let diagonal = tipped.iter().any(|face| {
+            (face.normal.x.abs() - 0.7071).abs() < 1e-2
+                && (face.normal.y.abs() - 0.7071).abs() < 1e-2
+                && face.normal.z.abs() < 1e-4
+        });
+        assert!(diagonal, "a former top face should now point diagonally");
+        assert!(tipped.iter().all(|face| (face.normal.length() - 1.0).abs() < 1e-3));
+        // The vertical faces keep their normal: z is the axis of the turn.
+        assert!(tipped.iter().any(|face| face.normal.z.abs() > 0.9));
     }
 
     #[test]

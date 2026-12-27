@@ -230,9 +230,15 @@ fn render_once(scene: &Scene, options: &RenderOptions) -> Image {
         let color = if face.glow {
             face.color.scale(1.15).clamp()
         } else if options.shading {
-            let edge1 = face.vertices[1] - face.vertices[0];
-            let edge2 = face.vertices[2] - face.vertices[0];
-            let normal = edge1.cross(edge2).unit();
+            // The shape's own normal, not the triangle's: a ball shades as a ball. A malformed face
+            // with no normal falls back to the triangle's own plane.
+            let normal = if face.normal.dot(face.normal) > 0.5 {
+                face.normal.unit()
+            } else {
+                let edge1 = face.vertices[1] - face.vertices[0];
+                let edge2 = face.vertices[2] - face.vertices[0];
+                edge1.cross(edge2).unit()
+            };
             let lambert = normal.dot(light).abs();
             let mut brightness = ambient + (1.0 - ambient) * lambert;
             // Sky above, ground below: a face looking up keeps its light, one looking down loses
@@ -730,6 +736,30 @@ mod tests {
             }
         }
         assert!(darker > 20, "the slab cast no shadow at all ({} pixels changed)", darker);
+    }
+
+    #[test]
+    fn a_ball_is_shaded_by_its_round_normal_not_by_its_facets() {
+        let mut scene = Scene::default();
+        scene.faces = crate::shapes::ball_faces(
+            CFrame::identity(),
+            Vector3::splat(8.0),
+            Color3::grey(0.8),
+            1.0,
+        );
+        let mut options = options(96, 96);
+        options.camera = Camera::orbit(Vector3::ZERO, 30.0, 15.0, 18.0);
+        let round = render(&scene, &options);
+        // The same geometry with the normals thrown away shades per facet, as it used to.
+        let mut faceted = scene.clone();
+        for face in &mut faceted.faces {
+            face.normal = Vector3::ZERO;
+        }
+        let faceted = render(&faceted, &options);
+        assert_ne!(round, faceted, "a round normal has to change the shading");
+        // Both draw a ball, so both have the ball's silhouette in the middle and sky in a corner.
+        assert_ne!(round.pixel(48, 48), round.pixel(1, 1));
+        assert_ne!(faceted.pixel(48, 48), faceted.pixel(1, 1));
     }
 
     #[test]

@@ -28,6 +28,12 @@ pub struct Face {
     pub opacity: f32,
     /// Whether the face emits its own light: `Neon` parts ignore the sun and the shade.
     pub glow: bool,
+    /// The direction the face points, in world space and unit length.
+    ///
+    /// This is the shape's *true* normal, not the normal of the triangle: a ball carries the normal
+    /// of the sphere at that spot, so the shading runs smoothly across its facets instead of giving
+    /// every flat triangle its own shade. For a block the two are the same thing.
+    pub normal: Vector3,
 }
 
 /// A flattened, renderable view of a place.

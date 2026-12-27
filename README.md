@@ -272,6 +272,10 @@ Because all of that costs pixels, the window draws **half-resolution frames whil
 moving** and one full-quality frame the moment it stops, which is how the drag stays responsive
 without giving up the sharp still.
 
+Round parts shade roundly: each face carries the shape's true normal (the sphere's normal for a
+ball, the circle's for a cylinder), so a ball is a ball instead of a faceted blob. Blocks are
+unaffected — for a box the two normals are the same.
+
 Materials are honoured where they change the picture rather than the paint: a `Neon` part is
 emissive — it stays bright at midnight instead of going as dark as the wall next to it — and
 `Glass`/`ForceField` parts, or anything with a `Transparency` between 0 and 1, are blended with

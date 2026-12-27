@@ -187,6 +187,10 @@ razem z nią, `Brightness`/`OutdoorAmbient` mówią, jak ciemne są cienie, a `F
 widać. Miejsce ustawione na 21:00 wygląda więc jak noc, a nie jak to samo miejsce w południe.
 Godzinę widać też w panelu, obok liczby części.
 
+Kule i walce są teraz gładkie, a nie „kanciaste”: każdy trójkąt pamięta prawdziwy kierunek, w którą
+stronę patrzy dana część bryły (dla kuli — promień kuli), więc światło rozkłada się po niej płynnie.
+Pudełka wyglądają dokładnie tak samo jak wcześniej.
+
 Materiały też nie są ignorowane tam, gdzie zmieniają wygląd: **Neon** świeci sam z siebie (o północy
 jest jasny, a nie szary jak ściana obok), a **Glass** i wszystko z przezroczystością pomiędzy 0 a 1
 jest mieszane z tym, co jest za nim — szyba wygląda jak szyba, nie jak pomalowana ściana.
