@@ -141,8 +141,14 @@ pub fn dim_rect(
 /// Draws a small cross in the middle of the frame.
 pub fn crosshair(pixels: &mut [u32], width: usize, height: usize, size: usize, colour: u32) {
     let (cx, cy) = (width / 2, height / 2);
-    for offset in 0..size {
-        for (x, y) in [(cx + offset, cy), (cx - offset, cy), (cx, cy + offset), (cx, cy - offset)] {
+    if cx < width && cy < height {
+        pixels[cy * width + cx] = colour;
+    }
+    // The arms start at one: the middle is already drawn, and drawing it again changes nothing.
+    for offset in 1..size {
+        let (left, right) = (cx.saturating_sub(offset), cx.saturating_add(offset));
+        let (up, down) = (cy.saturating_sub(offset), cy.saturating_add(offset));
+        for (x, y) in [(right, cy), (left, cy), (cx, down), (cx, up)] {
             if x < width && y < height {
                 pixels[y * width + x] = colour;
             }
@@ -194,13 +200,13 @@ pub fn compose(frame: &[u32], width: usize, height: usize, overlay: &Overlay) ->
 
     // The top bar: place name, then what is in the scene, and the frame rate on the far right.
     dim_rect(&mut pixels, width, height, 0, 0, width, top, 0.45);
-    draw_text(&mut pixels, width, height, &fitting(overlay.place, width - 2 * pad, scale), pad, pad, scale, TEXT);
+    draw_text(&mut pixels, width, height, &fitting(overlay.place, width.saturating_sub(2 * pad), scale), pad, pad, scale, TEXT);
     let detail_y = pad + line_height(scale) + pad;
     draw_text(
         &mut pixels,
         width,
         height,
-        &fitting(overlay.detail, width - 2 * pad, small),
+        &fitting(overlay.detail, width.saturating_sub(2 * pad), small),
         pad,
         detail_y,
         small,
@@ -227,7 +233,7 @@ pub fn compose(frame: &[u32], width: usize, height: usize, overlay: &Overlay) ->
             &mut pixels,
             width,
             height,
-            &fitting(overlay.hint, width - 2 * pad, small),
+            &fitting(overlay.hint, width.saturating_sub(2 * pad), small),
             pad,
             height - bar + pad,
             small,
@@ -331,6 +337,6 @@ mod tests {
         let mut pixels = vec![0_u32; width * height];
         crosshair(&mut pixels, width, height, 2, 0x00FF_0000);
         let lit = pixels.iter().filter(|pixel| **pixel != 0).count();
-        assert_eq!(lit, 7, "four arms of two, sharing the middle");
+        assert_eq!(lit, 5, "the middle and four arms, sharing it");
     }
 }
