@@ -7,6 +7,7 @@
 //! empty. Everything else Studio would draw, it draws. The place's `Lighting` travels with the
 //! scene as well, in [`Scene::lighting`], so a render can use the place's own sun.
 
+use crate::lights::{self, Light};
 use crate::lighting::Lighting;
 use crate::shapes;
 use rustblox_core::{Aabb, Color3, Instance, Vector3};
@@ -55,6 +56,8 @@ pub struct Scene {
     pub studs_per_tile: f32,
     /// The place's own `Lighting`: where its sun is and what its sky looks like.
     pub lighting: Lighting,
+    /// Every lamp in the place: street lights, lit signs, glowing eyes.
+    pub lights: Vec<Light>,
 }
 
 /// How a part's material and transparency change the way it is drawn.
@@ -102,6 +105,7 @@ impl Default for Scene {
             shape_counts: Vec::new(),
             studs_per_tile: DEFAULT_STUDS_PER_TILE,
             lighting: Lighting::default(),
+            lights: Vec::new(),
         }
     }
 }
@@ -120,6 +124,7 @@ impl Scene {
         let mut scene = Scene {
             bounds: Aabb::empty(),
             lighting: Lighting::from_instance(root),
+            lights: lights::collect(root),
             studs_per_tile: if studs_per_tile > 0.0 {
                 studs_per_tile
             } else {
@@ -186,6 +191,11 @@ impl Scene {
             }
             self.faces.push(face);
         }
+    }
+
+    /// How many lamps ended up in the scene.
+    pub fn light_count(&self) -> usize {
+        self.lights.len()
     }
 
     /// How many triangles the scene holds.
@@ -326,6 +336,25 @@ mod tests {
             block(3).iter().all(|face| face.opacity == 1.0 && !face.glow),
             "a plastic wall is solid and sunlit"
         );
+    }
+
+    #[test]
+    fn a_lamp_in_a_part_ends_up_in_the_scene() {
+        let bulb = part("Bulb", Vector3::new(0.0, 12.0, 0.0), Vector3::splat(1.0), Color3::grey(1.0))
+            .with_child(
+                Instance::with_class("PointLight")
+                    .with_property("Brightness", 2.0_f32)
+                    .with_property("Range", 24.0_f32),
+            );
+        let tree = Instance::with_class("Workspace").with_child(bulb);
+        let scene = Scene::from_instance(&tree);
+        assert_eq!(scene.light_count(), 1);
+        assert_eq!(scene.lights[0].position, Vector3::new(0.0, 12.0, 0.0));
+        assert!((scene.lights[0].range - 24.0).abs() < 1e-6);
+        // A part without a lamp contributes nothing.
+        let plain = Instance::with_class("Workspace")
+            .with_child(part("Wall", Vector3::ZERO, Vector3::splat(4.0), Color3::grey(1.0)));
+        assert_eq!(Scene::from_instance(&plain).light_count(), 0);
     }
 
     #[test]

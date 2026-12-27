@@ -201,6 +201,11 @@ jest mieszane z tym, co jest za nim — szyba wygląda jak szyba, nie jak pomalo
 Niebo też nie jest już tylko gradientem: słońce stoi w nim tam, gdzie postawiła je godzina w pliku
 miejsca — tarcza z poświatą dookoła, a po zachodzie znika.
 
+Lampy też są czytane: każdy `PointLight`, `SpotLight` i `SurfaceLight` w pliku miejsca staje się
+światłem w środku swojej części — dlatego nocne miejsce jest oświetlone własnymi latarniami, a nie
+czernią. To przybliżenie (lampa to punkt, a reflektor świeci we wszystkie strony, nie w stożek), ale
+część przy latarni jest ciepła, a część po drugiej stronie ulicy nie — i to właśnie widać.
+
 Doszły też **cienie**: okno liczy raz na klatkę, jak scenę widzi słońce, i każde miejsce na ekranie
 pyta, czy słońce do niego dociera — dzięki temu dach przyciemnia podłogę pod sobą, a słupek rzuca
 cień w stronę przeciwną do słońca. W nocy cieni nie ma, bo nie ma słońca.

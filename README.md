@@ -268,6 +268,12 @@ pixels and not characters.
 The sky is not just a gradient either: where the place's clock puts the sun, the sun is drawn — a
 disc with a halo around it, brightening the sky as it would outside, and gone once it sets.
 
+Lamps are read too: every `PointLight`, `SpotLight` and `SurfaceLight` in the place becomes a light
+at the centre of its part (`crates/rustblox-render/src/lights.rs`), so a night place is lit by its
+own street lamps rather than by nothing. It is an approximation — the lamp is a point, and a spot or
+a surface light shines in every direction instead of a cone — but the part under a lamp is warm and
+the part across the street is not, which is what reads on screen.
+
 Shadows are the other half of that: the window renders the scene from the sun into a small depth
 map once per frame (`crates/rustblox-render/src/shadow.rs`), and every pixel asks whether the sun
 reaches it — so a roof darkens the floor under it and a post casts a shadow in the direction the

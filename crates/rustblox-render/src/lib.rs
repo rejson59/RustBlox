@@ -45,6 +45,7 @@
 
 pub mod ansi;
 pub mod lighting;
+pub mod lights;
 pub mod obj;
 pub mod raster;
 pub mod scene;
@@ -54,6 +55,7 @@ pub mod texture;
 
 pub use ansi::{halfblock_size, to_halfblocks};
 pub use lighting::Lighting;
+pub use lights::Light;
 pub use obj::export_obj;
 pub use raster::{render, Image, RenderOptions};
 pub use scene::{Face, Look, Scene};

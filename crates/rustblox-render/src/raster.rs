@@ -247,6 +247,8 @@ fn render_once(scene: &Scene, options: &RenderOptions) -> Image {
     let fog = options.fog.max(0.0);
     let haze_color = options.fog_color.unwrap_or(options.sky_bottom);
     let texture = options.texture.as_ref();
+    // The lamps in the place: cheap per face, and the only light a night place has.
+    let lamps: &[crate::lights::Light] = if options.shading { &scene.lights } else { &[] };
     // One shadow map for the whole frame: the sun does not move between triangles.
     let shadow_strength = options.shadows.clamp(0.0, 1.0);
     let shadows = if shadow_strength > 0.0 {
@@ -279,7 +281,37 @@ fn render_once(scene: &Scene, options: &RenderOptions) -> Image {
                 let upward = (normal.y.clamp(-1.0, 1.0) * 0.5 + 0.5).clamp(0.0, 1.0);
                 brightness *= 1.0 - hemisphere * 0.35 * (1.0 - upward);
             }
-            face.color.scale(brightness).multiply(light_color).clamp()
+            let lit = face.color.scale(brightness).multiply(light_color);
+            if lamps.is_empty() {
+                lit.clamp()
+            } else {
+                // Lamps add on top of the sun: the part under a street light is brighter than the
+                // part across the street, and at midnight it is the only light there is.
+                let centre = (face.vertices[0] + face.vertices[1] + face.vertices[2]) * (1.0 / 3.0);
+                let mut added = Color3::default();
+                for lamp in lamps {
+                    let to_lamp = lamp.position - centre;
+                    let distance = to_lamp.length();
+                    if distance <= 0.0 || distance >= lamp.range {
+                        continue;
+                    }
+                    let amount = lamp.influence(distance, normal.dot(to_lamp.unit()));
+                    if amount <= 0.0 {
+                        continue;
+                    }
+                    added = Color3::new(
+                        added.r + lamp.color.r * amount,
+                        added.g + lamp.color.g * amount,
+                        added.b + lamp.color.b * amount,
+                    );
+                }
+                Color3::new(
+                    lit.r + face.color.r * added.r,
+                    lit.g + face.color.g * added.g,
+                    lit.b + face.color.b * added.b,
+                )
+                .clamp()
+            }
         } else {
             face.color
         };
@@ -794,6 +826,32 @@ mod tests {
             }
         }
         assert!(darker > 20, "the slab cast no shadow at all ({} pixels changed)", darker);
+    }
+
+    #[test]
+    fn a_lamp_lights_the_part_next_to_it_at_night() {
+        let mut scene = red_box();
+        let mut options = options(64, 64);
+        // Midnight: almost no sun.
+        options.ambient = 0.05;
+        options.light_color = Color3::from_rgb(20, 22, 30);
+        options.fog = 0.0;
+        let dark = centre_brightness(&render(&scene, &options));
+
+        // A lamp in front of the box, close enough to reach it.
+        scene.lights.push(crate::lights::Light {
+            position: Vector3::new(0.0, 0.0, 6.0),
+            color: Color3::from_rgb(255, 240, 220),
+            brightness: 2.0,
+            range: 20.0,
+        });
+        let lit = centre_brightness(&render(&scene, &options));
+        assert!(lit > dark + 5.0, "a lamp has to light the box ({} vs {})", lit, dark);
+
+        // A lamp that is out of range changes nothing.
+        scene.lights[0].range = 0.5;
+        let too_far = centre_brightness(&render(&scene, &options));
+        assert!((too_far - dark).abs() < 0.001, "a lamp out of range lit something");
     }
 
     #[test]
