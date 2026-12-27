@@ -187,7 +187,7 @@ pub fn compose(frame: &[u32], width: usize, height: usize, overlay: &Overlay) ->
         return pixels;
     }
 
-    let scale = if width >= 900 { 3 } else if width >= 480 { 2 } else { 1 };
+    let scale: usize = if width >= 900 { 3 } else if width >= 480 { 2 } else { 1 };
     let small = scale.saturating_sub(1).max(1);
     let pad = 4 * scale;
     let top = 2 * line_height(scale) + 3 * pad;
