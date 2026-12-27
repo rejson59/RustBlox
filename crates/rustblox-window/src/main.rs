@@ -14,10 +14,11 @@
 //! Roblox client's window: no meshes, terrain, physics or game session, and it will never look
 //! pixel-identical to a program whose renderer is not public.
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use minifb::{Key, KeyRepeat, MouseButton, MouseMode, Scale, Window, WindowOptions};
 use rustblox_core::Result;
+use rustblox_window::hud::{compose, Overlay};
 use rustblox_window::{frame, load_scene, Flight};
 
 /// What the command line asked for.
@@ -76,9 +77,25 @@ fn run() -> Result<()> {
     #[allow(deprecated)]
     window.limit_update_rate(Some(Duration::from_micros(16_667)));
 
-    let mut buffer = frame(&scene, &flight, options.width as u32, options.height as u32);
+    // The name the HUD shows: the file without its folder, so it reads like a place title.
+    let place_name = options
+        .place
+        .rsplit(['/', '\\'])
+        .next()
+        .unwrap_or(&options.place)
+        .trim_end_matches(".rbxlx")
+        .trim_end_matches(".rbxl")
+        .to_string();
+    let detail = format!("{} parts · {} triangles", scene.part_count, scene.triangle_count());
+    let hint = "WASD move · drag look · wheel zoom · T texture · L shading · R reframe · esc quit";
+
+    let mut rendered = frame(&scene, &flight, options.width as u32, options.height as u32);
+    let mut buffer = rendered.clone();
+    let mut dirty = true;
     let mut drawn = 0_usize;
-    let mut dirty = false;
+    let mut fps = 0.0_f32;
+    let mut fps_frames = 0_usize;
+    let mut fps_mark = Instant::now();
     let mut dragging = false;
     let mut mouse = (0.0_f32, 0.0_f32);
 
@@ -155,10 +172,34 @@ fn run() -> Result<()> {
             }
         }
 
-        // Only re-render when something actually changed: a still camera costs nothing.
-        if dirty || buffer.len() != width * height {
-            buffer = frame(&scene, &flight, width as u32, height as u32);
+        // The frame rate, measured over a run of frames so the number does not flicker.
+        fps_frames += 1;
+        if fps_frames >= 15 {
+            let seconds = fps_mark.elapsed().as_secs_f32();
+            if seconds > 0.0 {
+                fps = fps_frames as f32 / seconds;
+            }
+            fps_frames = 0;
+            fps_mark = Instant::now();
+        }
+
+        // Only re-render when something actually changed: a still camera costs nothing. The HUD is
+        // composed on top of a copy, because the frame counter changes even when the view does not.
+        let mut redrew = false;
+        if dirty || rendered.len() != width * height {
+            rendered = frame(&scene, &flight, width as u32, height as u32);
             dirty = false;
+            redrew = true;
+            fps_mark = Instant::now();
+            fps_frames = 0;
+        }
+        if redrew || drawn % 3 == 0 || buffer.len() != width * height {
+            buffer = compose(
+                &rendered,
+                width,
+                height,
+                &Overlay { place: &place_name, detail: &detail, fps, hint },
+            );
         }
 
         window
@@ -168,11 +209,8 @@ fn run() -> Result<()> {
 
         if drawn % 30 == 0 {
             window.set_title(&format!(
-                "RustBlox — {} · {} parts · {} triangles · {:.0} studs out",
-                options.place,
-                scene.part_count,
-                scene.triangle_count(),
-                flight.distance
+                "RustBlox — {} · {:.0} studs out",
+                place_name, flight.distance
             ));
         }
 

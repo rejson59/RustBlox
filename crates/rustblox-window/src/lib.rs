@@ -9,6 +9,8 @@
 //! same renderer as the terminal viewport, but no meshes, no terrain, no physics, no avatar and no
 //! game session — those are the parts that are either not implemented here or proprietary.
 
+pub mod hud;
+
 use rustblox_core::{Aabb, Camera, Vector3};
 use rustblox_render::{render, Image, RenderOptions, Scene, Texture};
 
@@ -109,7 +111,11 @@ pub fn load_scene(path: &str) -> rustblox_core::Result<Scene> {
     Ok(Scene::from_instance(&tree))
 }
 
-/// The options a window renders with: the camera for its aspect, and the two toggles.
+/// The options a window renders with: the camera for its aspect, the light, and the toggles.
+///
+/// The window is where the extra quality is worth paying for — 2×2 supersampling and a sky/ground
+/// hemisphere light cost four times the pixels, which is fine at 60 frames and is what makes the
+/// edges stop looking like a staircase.
 pub fn options(flight: &Flight, width: u32, height: u32) -> RenderOptions {
     let aspect = width as f32 / height.max(1) as f32;
     let mut options = RenderOptions {
@@ -117,6 +123,9 @@ pub fn options(flight: &Flight, width: u32, height: u32) -> RenderOptions {
         width: width.max(1),
         height: height.max(1),
         shading: flight.shading,
+        hemisphere: 0.5,
+        fog: 0.004,
+        supersample: 2,
         ..RenderOptions::default()
     };
     if flight.textured {
@@ -212,6 +221,18 @@ mod tests {
         let tall = flight.camera(0.5).fov_y_degrees;
         assert!((wide - DEFAULT_FOV).abs() < 1e-3, "wide fov was {}", wide);
         assert!(tall > wide, "tall fov was {}", tall);
+    }
+
+    #[test]
+    fn the_window_turns_the_quality_knobs_on() {
+        let options = options(&Flight::default(), 640, 360);
+        assert_eq!(options.supersample, 2, "the window anti-aliases 2x2");
+        assert!(options.hemisphere > 0.0, "the ground-facing faces are darker");
+        assert!(options.fog > 0.0, "the distance fades into the sky");
+        assert_eq!((options.width, options.height), (640, 360), "the frame keeps its size");
+        // Supersampling happens inside the renderer, so the frame that comes out is the window's.
+        let pixels = frame(&Scene::default(), &Flight::default(), 64, 48);
+        assert_eq!(pixels.len(), 64 * 48);
     }
 
     #[test]

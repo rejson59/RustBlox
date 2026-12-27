@@ -246,8 +246,15 @@ cargo run -p rustblox-window --features window -- examples/showcase.rbxlx --size
 ```
 
 Hold the left mouse button to look around, the wheel to zoom, `W A S D` to walk, `Q`/`E` down and
-up, `R` to reframe, `T`/`L` for the texture and the shading, `Esc` to close. The window's title
-reports the parts, the triangles and the distance.
+up, `R` to reframe, `T`/`L` for the texture and the shading, `Esc` to close.
+
+The picture is a step up from the terminal's, because a window can afford it: every frame is drawn
+at twice the size and averaged down 2×2, so edges stop staircase; a hemisphere light keeps upward
+faces bright and downward faces darker instead of lighting every side the same; and distance fades
+into the sky colour, which is what gives a place depth. On top of that sits a small HUD — the place
+name and what is in it in the top-left, a live frame rate in the top-right, a crosshair and the
+controls along the bottom — drawn with a built-in five-by-seven bitmap font, so still no font files
+and no extra dependencies.
 
 The window is **opt-in and dependency-carrying on purpose**: `--features window` pulls in one small
 windowing crate, while `cargo build --workspace` still builds a client that needs nothing but std.

@@ -4,7 +4,10 @@
 //! plane in view space, project its corners to pixel coordinates, then fill every pixel whose
 //! barycentric coordinates are all inside the triangle and whose interpolated depth is nearer
 //! than what was drawn there before. No back-face culling, so a mis-wound triangle cannot
-//! punch a hole in a part; lighting is a single directional lambert term plus ambient.
+//! punch a hole in a part. Lighting is a directional lambert term plus ambient, optionally biased
+//! by a sky/ground hemisphere term, and pixels can fade into the sky with distance; both are off at
+//! the defaults and turned on by the window. Setting [`RenderOptions::supersample`] above one
+//! renders the frame larger and averages it back down, which is the whole anti-aliasing story.
 //!
 //! Texture coordinates are interpolated the same way as depth and, when a
 //! [`Texture`](crate::Texture) is supplied, multiplied into the shaded albedo per pixel.
@@ -30,6 +33,18 @@ pub struct RenderOptions {
     pub sky_bottom: Color3,
     /// How much light reaches surfaces facing away from the light, in `0.0..=1.0`.
     pub ambient: f32,
+    /// How much the sky above and the ground below tint the light, in `0.0..=1.0`.
+    ///
+    /// Zero is the old flat lambert; the window turns it up so a place reads as a place and not
+    /// as a pile of equally lit boxes.
+    pub hemisphere: f32,
+    /// Distance fog, as a density per stud. Zero disables it; `0.01` starts fading at ~100 studs.
+    pub fog: f32,
+    /// How many samples per axis the frame is rendered at before being averaged down.
+    ///
+    /// One draws every pixel once; two renders at twice the resolution and averages 2x2 blocks,
+    /// which is the cheapest way to remove the staircase along every edge.
+    pub supersample: u32,
     /// An optional texture, multiplied into every part's colour.
     ///
     /// A place's own `Texture`/`Decal` instances name their image by asset id and the bytes
@@ -48,6 +63,9 @@ impl Default for RenderOptions {
             sky_top: Color3::from_rgb(32, 52, 78),
             sky_bottom: Color3::from_rgb(176, 200, 214),
             ambient: 0.32,
+            hemisphere: 0.0,
+            fog: 0.0,
+            supersample: 1,
             texture: None,
         }
     }
@@ -100,8 +118,53 @@ impl Image {
 /// The direction the light travels in (pointing down and slightly to the side).
 const LIGHT_DIRECTION: Vector3 = Vector3 { x: -0.45, y: -1.0, z: -0.35 };
 
-/// Renders a scene into an image.
+/// Renders a scene into an image, supersampling first when the options ask for it.
 pub fn render(scene: &Scene, options: &RenderOptions) -> Image {
+    let factor = options.supersample.clamp(1, 4);
+    if factor == 1 {
+        return render_once(scene, options);
+    }
+    let mut big = options.clone();
+    big.width = options.width.max(1) * factor;
+    big.height = options.height.max(1) * factor;
+    big.supersample = 1;
+    downscale(&render_once(scene, &big), factor)
+}
+
+/// Averages every `factor`×`factor` block of `image` into one pixel.
+pub fn downscale(image: &Image, factor: u32) -> Image {
+    let factor = factor.max(1);
+    let width = (image.width / factor).max(1);
+    let height = (image.height / factor).max(1);
+    let mut out = Image::new(width, height);
+    let area = (factor * factor) as f32;
+    for y in 0..height {
+        for x in 0..width {
+            let mut sum = (0.0_f32, 0.0_f32, 0.0_f32);
+            for dy in 0..factor {
+                for dx in 0..factor {
+                    let (r, g, b) = image.pixel(x * factor + dx, y * factor + dy);
+                    sum.0 += f32::from(r);
+                    sum.1 += f32::from(g);
+                    sum.2 += f32::from(b);
+                }
+            }
+            out.set_pixel(
+                x,
+                y,
+                Color3::from_rgb(
+                    (sum.0 / area).round().clamp(0.0, 255.0) as u8,
+                    (sum.1 / area).round().clamp(0.0, 255.0) as u8,
+                    (sum.2 / area).round().clamp(0.0, 255.0) as u8,
+                ),
+            );
+        }
+    }
+    out
+}
+
+/// Renders a scene into an image at exactly the requested size.
+fn render_once(scene: &Scene, options: &RenderOptions) -> Image {
     let width = options.width.max(1);
     let height = options.height.max(1);
     let mut image = Image::new(width, height);
@@ -123,6 +186,8 @@ pub fn render(scene: &Scene, options: &RenderOptions) -> Image {
     let half_height = height as f32 * 0.5;
     let light = LIGHT_DIRECTION.unit();
     let ambient = options.ambient.clamp(0.0, 1.0);
+    let hemisphere = options.hemisphere.clamp(0.0, 1.0);
+    let fog = options.fog.max(0.0);
     let texture = options.texture.as_ref();
 
     for face in &scene.faces {
@@ -131,7 +196,14 @@ pub fn render(scene: &Scene, options: &RenderOptions) -> Image {
             let edge2 = face.vertices[2] - face.vertices[0];
             let normal = edge1.cross(edge2).unit();
             let lambert = normal.dot(light).abs();
-            face.color.scale(ambient + (1.0 - ambient) * lambert).clamp()
+            let mut brightness = ambient + (1.0 - ambient) * lambert;
+            // Sky above, ground below: a face looking up keeps its light, one looking down loses
+            // up to a third of it, which is what makes a roof different from a floor.
+            if hemisphere > 0.0 {
+                let upward = (normal.y.clamp(-1.0, 1.0) * 0.5 + 0.5).clamp(0.0, 1.0);
+                brightness *= 1.0 - hemisphere * 0.35 * (1.0 - upward);
+            }
+            face.color.scale(brightness).clamp()
         } else {
             face.color
         };
@@ -160,7 +232,16 @@ pub fn render(scene: &Scene, options: &RenderOptions) -> Image {
             if !valid {
                 continue;
             }
-            rasterize_triangle(&mut image, &mut depth_buffer, screen, color, face.uv, texture);
+            rasterize_triangle(
+                &mut image,
+                &mut depth_buffer,
+                screen,
+                color,
+                face.uv,
+                texture,
+                fog,
+                options.sky_bottom,
+            );
         }
     }
 
@@ -207,6 +288,8 @@ fn rasterize_triangle(
     color: Color3,
     uv: [[f32; 2]; 3],
     texture: Option<&Texture>,
+    fog: f32,
+    fog_color: Color3,
 ) {
     let (x0, y0, d0) = points[0];
     let (x1, y1, d1) = points[1];
@@ -248,6 +331,12 @@ fn rasterize_triangle(
             }
             depth_buffer[index] = depth;
             let offset = index * 4;
+            // Distance fog: the further away, the more the pixel takes the sky's colour.
+            let haze = if fog > 0.0 {
+                (1.0 - (-fog * depth).exp()).clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
             match texture {
                 Some(texture) => {
                     // Faces carry uv in tiles; one tile is one whole copy of the image.
@@ -264,9 +353,21 @@ fn rasterize_triangle(
                     image.pixels[offset + 2] = b;
                 }
             }
+            if haze > 0.0 {
+                let (fr, fg, fb) = fog_color.clamp().to_rgb_u8();
+                image.pixels[offset] = mix_channel(image.pixels[offset], fr, haze);
+                image.pixels[offset + 1] = mix_channel(image.pixels[offset + 1], fg, haze);
+                image.pixels[offset + 2] = mix_channel(image.pixels[offset + 2], fb, haze);
+            }
             image.pixels[offset + 3] = 255;
         }
     }
+}
+
+/// Blends `base` towards `other` by `amount` (`0` keeps `base`, `1` gives `other`).
+fn mix_channel(base: u8, other: u8, amount: f32) -> u8 {
+    let mixed = f32::from(base) * (1.0 - amount) + f32::from(other) * amount;
+    mixed.round().clamp(0.0, 255.0) as u8
 }
 
 /// Multiplies two 8-bit channels without leaving `u8`.
@@ -399,6 +500,71 @@ mod tests {
             }
         }
         assert!(bright > 0 && dark > 0, "expected both checker cells, bright={}, dark={}", bright, dark);
+    }
+
+    /// The mean brightness of the middle of the frame, where the test boxes sit.
+    fn centre_brightness(image: &Image) -> f32 {
+        let mut total = 0.0;
+        let mut count = 0.0;
+        for y in 20..44 {
+            for x in 20..44 {
+                let (r, g, b) = image.pixel(x, y);
+                total += (f32::from(r) + f32::from(g) + f32::from(b)) / 3.0;
+                count += 1.0;
+            }
+        }
+        total / count.max(1.0)
+    }
+
+    fn red_box() -> Scene {
+        let mut scene = Scene::default();
+        scene.faces = crate::scene::box_faces(
+            CFrame::from_position(Vector3::ZERO),
+            Vector3::splat(4.0),
+            Color3::from_rgb(200, 40, 40),
+        );
+        scene
+    }
+
+    #[test]
+    fn supersampling_keeps_the_size_and_changes_the_pixels() {
+        let mut options = options(64, 64);
+        let plain = render(&red_box(), &options);
+        options.supersample = 2;
+        let smooth = render(&red_box(), &options);
+        assert_eq!((smooth.width, smooth.height), (64, 64), "the output size is what was asked");
+        assert_ne!(plain, smooth, "2x2 averaging has to change something");
+    }
+
+    #[test]
+    fn fog_fades_a_part_towards_the_sky() {
+        let mut options = options(64, 64);
+        let clear = render(&red_box(), &options);
+        options.fog = 0.08;
+        let foggy = render(&red_box(), &options);
+        // The shaded box is darker than the sky, so fogging it moves every channel upwards.
+        let fogged = foggy.pixel(32, 32);
+        let plain = clear.pixel(32, 32);
+        assert!(
+            fogged.0 > plain.0 && fogged.1 > plain.1 && fogged.2 > plain.2,
+            "fog should wash the part towards the sky: {:?} vs {:?}",
+            fogged,
+            plain
+        );
+    }
+
+    #[test]
+    fn hemisphere_light_darkens_the_faces_that_point_down() {
+        let mut options = options(64, 64);
+        let flat = centre_brightness(&render(&red_box(), &options));
+        options.hemisphere = 0.8;
+        let sky_lit = centre_brightness(&render(&red_box(), &options));
+        assert!(
+            sky_lit < flat,
+            "hemisphere light made the box brighter ({} vs {})",
+            sky_lit,
+            flat
+        );
     }
 
     #[test]

@@ -173,6 +173,13 @@ Sterowanie: przytrzymaj **lewy przycisk myszy** i ruszaj, żeby się rozglądać
 **W A S D** chodzi po mapie, **Q**/**E** w dół i w górę, **R** ustawia widok od nowa, **T** włącza
 szachownicę (teksturę), **L** cieniowanie, **Esc** zamyka.
 
+Obraz jest lepszy niż w terminalu, bo okno może sobie na to pozwolić: każda klatka powstaje
+w podwójnej rozdzielczości i jest uśredniana 2×2 (koniec z „schodkami” na krawędziach), światło
+bierze się z góry i z dołu (dach jest jaśniejszy niż spód), a dalekość blednie w stronę koloru
+nieba. Na wierzchu jest mały panel: nazwa miejsca i liczba części w lewym górnym rogu, licznik
+klatek na sekundę w prawym, celownik na środku i skróty klawiszy na dole. Napisy rysuje wbudowana
+czcionka 5×7 — żadnych plików z fontami, żadnych nowych bibliotek.
+
 Czego to okno nie zrobi: nie będzie **identyczne** z oknem oficjalnego klienta Robloxa — tamten
 rysuje siatki, teren i postacie swoim własnym, zamkniętym programem. My rysujemy te same pliki
 miejsc i te same kształty, własnym rendererem. To jedyna uczciwa odpowiedź: podobne, ale nie
