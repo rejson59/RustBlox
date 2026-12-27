@@ -172,8 +172,9 @@ mod tests {
         assert!(light.influence(5.0, 1.0) > light.influence(9.9, 1.0));
         assert_eq!(light.influence(10.0, 1.0), 0.0, "nothing beyond the range");
         assert_eq!(light.influence(100.0, 1.0), 0.0);
-        // A surface turned away is dimmer but not black.
-        let dim = light.influence(2.0, -1.0);
+        // A surface turned away is dimmer but not black; one turned completely away is dark.
+        let dim = light.influence(2.0, -0.5);
         assert!(dim > 0.0 && dim < light.influence(2.0, 1.0));
+        assert_eq!(light.influence(2.0, -1.0), 0.0, "the back of a lamp is black");
     }
 }
