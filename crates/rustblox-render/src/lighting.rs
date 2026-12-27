@@ -197,6 +197,18 @@ impl Lighting {
         self.sun_elevation() < 0.0
     }
 
+    /// Drives a terminal viewport (or a PNG export) from this place's `Lighting`.
+    ///
+    /// The terminal draws characters rather than pixels, so the per-pixel extras — the shadow
+    /// pass, supersampling, the sun's disc — stay off; what is left is the place's own sun, sky,
+    /// ambient light and fog, so both views agree about the time of day.
+    pub fn apply_to_viewport(&self, options: &mut RenderOptions) {
+        self.apply(options);
+        options.shadows = 0.0;
+        options.sun_glow = 0.0;
+        options.supersample = 1;
+    }
+
     /// Drives a render of this place from its `Lighting`.
     ///
     /// The fog density is only taken from the place when the place asks for fog; otherwise the
@@ -320,6 +332,20 @@ mod tests {
         Lighting { clock_time: 1.0, ..Lighting::default() }.apply(&mut options);
         assert_eq!(options.shadows, 0.0, "no sun, no shadows");
         assert_eq!(options.sun_glow, 0.0, "no sun, no sun in the sky");
+    }
+
+    #[test]
+    fn a_terminal_viewport_takes_the_light_but_not_the_expensive_extras() {
+        let evening = Lighting { clock_time: 19.5, fog_end: 300.0, ..Lighting::default() };
+        let mut options = RenderOptions { shadows: 0.8, sun_glow: 0.8, supersample: 2, ..RenderOptions::default() };
+        evening.apply_to_viewport(&mut options);
+        assert_eq!(options.shadows, 0.0, "a character viewport has no shadow pass");
+        assert_eq!(options.sun_glow, 0.0, "nor a sun disc");
+        assert_eq!(options.supersample, 1, "nor pixels to supersample");
+        // The light itself is the place's: dusk, and the fog it asked for.
+        assert_eq!(options.sky_top, evening.sky().0);
+        assert_eq!(options.light_direction, evening.sun_direction());
+        assert_eq!(options.fog, 3.0 / 300.0);
     }
 
     #[test]

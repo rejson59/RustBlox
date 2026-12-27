@@ -191,6 +191,9 @@ Kule i walce są teraz gładkie, a nie „kanciaste”: każdy trójkąt pamięt
 stronę patrzy dana część bryły (dla kuli — promień kuli), więc światło rozkłada się po niej płynnie.
 Pudełka wyglądają dokładnie tak samo jak wcześniej.
 
+To samo światło czyta terminal i eksport do PNG, więc oba widoki zgodnie mówią, która jest godzina
+(w terminalu nie ma tylko cieni i tarczy słońca — tam rysujemy znaki, nie piksele).
+
 Materiały też nie są ignorowane tam, gdzie zmieniają wygląd: **Neon** świeci sam z siebie (o północy
 jest jasny, a nie szary jak ściana obok), a **Glass** i wszystko z przezroczystością pomiędzy 0 a 1
 jest mieszane z tym, co jest za nim — szyba wygląda jak szyba, nie jak pomalowana ściana.

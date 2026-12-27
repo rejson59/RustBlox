@@ -309,7 +309,7 @@ fn command_render(args: &Args) -> Result<()> {
         }
     };
 
-    let options = RenderOptions {
+    let mut options = RenderOptions {
         camera,
         width,
         height,
@@ -317,6 +317,8 @@ fn command_render(args: &Args) -> Result<()> {
         texture,
         ..RenderOptions::default()
     };
+    // A rendered PNG and the terminal viewport of the same place should be the same time of day.
+    scene.lighting.apply_to_viewport(&mut options);
 
     let started = std::time::Instant::now();
     if terminal {

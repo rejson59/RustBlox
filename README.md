@@ -260,7 +260,10 @@ The window also renders each place under **the place's own `Lighting`**: its `Cl
 sun where the place's author put it, so a place set at 21:00 is a night scene with a warm horizon
 and a nearly black sky, `Brightness`/`OutdoorAmbient` set how dark the shadows go, and `FogEnd`
 turns into real distance haze when a place actually asks for it (`crates/rustblox-render/src/
-lighting.rs`). The HUD's detail line shows the clock, so the picture and the number agree.
+lighting.rs`). The HUD's detail line shows the clock, so the picture and the number agree. The
+terminal viewport and the PNG export read the same `Lighting`, so every view of a place agrees
+about the time of day; they skip the shadow pass, the sun's disc and the supersampling, which need
+pixels and not characters.
 
 The sky is not just a gradient either: where the place's clock puts the sun, the sun is drawn — a
 disc with a halo around it, brightening the sky as it would outside, and gone once it sets.

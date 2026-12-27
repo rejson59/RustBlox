@@ -1618,14 +1618,20 @@ impl App {
         } else {
             None
         };
-        Some(RenderOptions {
+        let mut options = RenderOptions {
             camera,
             width,
             height,
             shading: self.orbit.shading,
             texture,
             ..RenderOptions::default()
-        })
+        };
+        // The place's own `Lighting`: the terminal viewport and the window should agree about the
+        // time of day. The copy avoids holding a borrow of the place while returning.
+        if let Some(lighting) = place.scene().map(|scene| scene.lighting) {
+            lighting.apply_to_viewport(&mut options);
+        }
+        Some(options)
     }
 
     /// How the account line reads in the top bar.
