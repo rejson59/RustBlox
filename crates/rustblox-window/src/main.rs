@@ -19,7 +19,7 @@ use std::time::{Duration, Instant};
 use minifb::{Key, KeyRepeat, MouseButton, MouseMode, Scale, Window, WindowOptions};
 use rustblox_core::Result;
 use rustblox_window::hud::{compose, Overlay};
-use rustblox_window::{frame, load_scene, Flight};
+use rustblox_window::{fast_frame, frame, load_scene, Flight};
 
 /// What the command line asked for.
 struct Options {
@@ -99,6 +99,9 @@ fn run() -> Result<()> {
     let mut rendered = frame(&scene, &flight, options.width as u32, options.height as u32);
     let mut buffer = rendered.clone();
     let mut dirty = true;
+    // Whether the camera is being moved right now: while it is, frames are drawn small and blown
+    // up, so a drag stays responsive instead of turning into a slide show.
+    let mut moving = false;
     let mut drawn = 0_usize;
     let mut fps = 0.0_f32;
     let mut fps_frames = 0_usize;
@@ -118,6 +121,7 @@ fn run() -> Result<()> {
                 if dragging && (x != mouse.0 || y != mouse.1) {
                     flight.turn(x - mouse.0, y - mouse.1);
                     dirty = true;
+                    moving = true;
                 }
                 dragging = true;
                 mouse = (x, y);
@@ -150,6 +154,7 @@ fn run() -> Result<()> {
         if walked != [0.0; 3] {
             flight.walk(walked[0], walked[1], walked[2]);
             dirty = true;
+            moving = true;
         }
 
         // One-shot keys: reset, and the two viewport toggles the terminal client also has.
@@ -176,6 +181,7 @@ fn run() -> Result<()> {
             if up.abs() > 0.01 {
                 flight.zoom(if up > 0.0 { 0.9 } else { 1.1 });
                 dirty = true;
+                moving = true;
             }
         }
 
@@ -190,11 +196,22 @@ fn run() -> Result<()> {
             fps_mark = Instant::now();
         }
 
+        // The movement is over: draw one crisp frame to replace the blown-up one.
+        if moving && !dirty {
+            moving = false;
+            dirty = true;
+        }
+
         // Only re-render when something actually changed: a still camera costs nothing. The HUD is
         // composed on top of a copy, because the frame counter changes even when the view does not.
         let mut redrew = false;
         if dirty || rendered.len() != width * height {
-            rendered = frame(&scene, &flight, width as u32, height as u32);
+            // Small and quick while the camera is moving, full quality the moment it stops.
+            rendered = if moving {
+                fast_frame(&scene, &flight, width as u32, height as u32)
+            } else {
+                frame(&scene, &flight, width as u32, height as u32)
+            };
             dirty = false;
             redrew = true;
             fps_mark = Instant::now();

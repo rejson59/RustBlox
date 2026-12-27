@@ -18,6 +18,8 @@ pub const DEFAULT_BRIGHTNESS: f32 = 2.0;
 pub const DEFAULT_CLOCK_TIME: f32 = 14.0;
 /// `Lighting.FogEnd` defaults to a distance nothing can be seen past in practice.
 pub const DEFAULT_FOG_END: f32 = 100_000.0;
+/// How dark a shadow goes in daylight: two thirds of the light kept, a third lost.
+pub const DEFAULT_SHADOWS: f32 = 0.8;
 
 /// The sun, the sky and the haze, as a place's `Lighting` describes them.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -206,6 +208,9 @@ impl Lighting {
         options.light_direction = self.sun_direction();
         options.light_color = self.sun_color();
         options.fog_color = Some(self.fog_color);
+        // Shadows only make sense while there is a sun: at midnight the map would be built from
+        // below the ground and every face would shadow itself.
+        options.shadows = if self.is_night() { 0.0 } else { DEFAULT_SHADOWS };
         if let Some(density) = self.fog_density() {
             options.fog = density;
         }
@@ -303,6 +308,12 @@ mod tests {
         let mut options = RenderOptions { fog: 0.004, ..RenderOptions::default() };
         Lighting::default().apply(&mut options);
         assert_eq!(options.fog, 0.004);
+        assert_eq!(options.shadows, DEFAULT_SHADOWS, "daylight casts shadows");
+
+        // At night there is no sun to cast them.
+        let mut options = RenderOptions::default();
+        Lighting { clock_time: 1.0, ..Lighting::default() }.apply(&mut options);
+        assert_eq!(options.shadows, 0.0);
     }
 
     #[test]

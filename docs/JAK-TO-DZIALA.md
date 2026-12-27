@@ -191,6 +191,14 @@ Materiały też nie są ignorowane tam, gdzie zmieniają wygląd: **Neon** świe
 jest jasny, a nie szary jak ściana obok), a **Glass** i wszystko z przezroczystością pomiędzy 0 a 1
 jest mieszane z tym, co jest za nim — szyba wygląda jak szyba, nie jak pomalowana ściana.
 
+Doszły też **cienie**: okno liczy raz na klatkę, jak scenę widzi słońce, i każde miejsce na ekranie
+pyta, czy słońce do niego dociera — dzięki temu dach przyciemnia podłogę pod sobą, a słupek rzuca
+cień w stronę przeciwną do słońca. W nocy cieni nie ma, bo nie ma słońca.
+
+Wszystko to kosztuje piksele, więc podczas obracania i chodzenia okno rysuje **w połowie
+rozdzielczości**, a pełny, ostry obraz pojawia się w momencie, gdy puścisz mysz. To ten sam trik,
+którego używają gry: ruch ma być płynny, nieruchomy kadr ma być ładny.
+
 Czego to okno nie zrobi: nie będzie **identyczne** z oknem oficjalnego klienta Robloxa — tamten
 rysuje siatki, teren i postacie swoim własnym, zamkniętym programem. My rysujemy te same pliki
 miejsc i te same kształty, własnym rendererem. To jedyna uczciwa odpowiedź: podobne, ale nie

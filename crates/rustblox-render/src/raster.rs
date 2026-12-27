@@ -13,6 +13,7 @@
 //! [`Texture`](crate::Texture) is supplied, multiplied into the shaded albedo per pixel.
 
 use crate::scene::Scene;
+use crate::shadow::ShadowMap;
 use crate::texture::Texture;
 use rustblox_core::{Camera, Color3, Vector3};
 
@@ -40,6 +41,11 @@ pub struct RenderOptions {
     pub light_direction: Vector3,
     /// The colour of the sunlight, multiplied into every shaded face.
     pub light_color: Color3,
+    /// How dark the shadows go, `0.0` for none and `1.0` for a third of the light lost.
+    ///
+    /// Off by default: a shadow map costs a pass over the scene and a lookup per pixel, which the
+    /// terminal viewport cannot afford and does not need.
+    pub shadows: f32,
     /// How much the sky above and the ground below tint the light, in `0.0..=1.0`.
     ///
     /// Zero is the old flat lambert; the window turns it up so a place reads as a place and not
@@ -74,6 +80,7 @@ impl Default for RenderOptions {
             ambient: 0.32,
             light_direction: LIGHT_DIRECTION,
             light_color: Color3::from_rgb(255, 255, 255),
+            shadows: 0.0,
             hemisphere: 0.0,
             fog: 0.0,
             fog_color: None,
@@ -208,6 +215,14 @@ fn render_once(scene: &Scene, options: &RenderOptions) -> Image {
     let fog = options.fog.max(0.0);
     let haze_color = options.fog_color.unwrap_or(options.sky_bottom);
     let texture = options.texture.as_ref();
+    // One shadow map for the whole frame: the sun does not move between triangles.
+    let shadow_strength = options.shadows.clamp(0.0, 1.0);
+    let shadows = if shadow_strength > 0.0 {
+        ShadowMap::build(scene, light, crate::shadow::MAP_SIZE)
+    } else {
+        None
+    };
+    let shadow = shadows.as_ref();
 
     for face in &scene.faces {
         // `Neon` is emissive: it is as bright at midnight as at noon, which is exactly what makes
@@ -259,12 +274,15 @@ fn render_once(scene: &Scene, options: &RenderOptions) -> Image {
                 &mut image,
                 &mut depth_buffer,
                 screen,
+                face.vertices,
                 color,
                 face.uv,
                 texture,
                 fog,
                 haze_color,
                 face.opacity.clamp(0.0, 1.0),
+                shadow,
+                shadow_strength,
             );
         }
     }
@@ -309,12 +327,15 @@ fn rasterize_triangle(
     image: &mut Image,
     depth_buffer: &mut [f32],
     points: [ScreenPoint; 3],
+    world: [Vector3; 3],
     color: Color3,
     uv: [[f32; 2]; 3],
     texture: Option<&Texture>,
     fog: f32,
     fog_color: Color3,
     opacity: f32,
+    shadow: Option<&ShadowMap>,
+    shadow_strength: f32,
 ) {
     let (x0, y0, d0) = points[0];
     let (x1, y1, d1) = points[1];
@@ -367,6 +388,20 @@ fn rasterize_triangle(
                 }
                 None => (r, g, b),
             };
+            // Shadows, per pixel: the world point this pixel sits on, and whether the sun reaches
+            // it. A face is flat-shaded, but a shadow lands on it unevenly, so this has to happen
+            // here and not per triangle.
+            if let Some(shadow) = shadow {
+                let sun = shadow.light_at(
+                    world[0] * w0 + world[1] * w1 + world[2] * w2,
+                );
+                if sun < 1.0 {
+                    let shade = 1.0 - shadow_strength * 0.65 * (1.0 - sun);
+                    out_r = (f32::from(out_r) * shade).round() as u8;
+                    out_g = (f32::from(out_g) * shade).round() as u8;
+                    out_b = (f32::from(out_b) * shade).round() as u8;
+                }
+            }
             // Distance fog: the further away, the more the pixel takes the sky's colour.
             if fog > 0.0 {
                 let haze = (1.0 - (-fog * depth).exp()).clamp(0.0, 1.0);
@@ -651,6 +686,50 @@ mod tests {
             glowing,
             dim
         );
+    }
+
+    #[test]
+    fn a_roof_casts_a_shadow_that_only_ever_darkens() {
+        // A wide floor with a slab hanging over it, seen from above at an angle.
+        let mut scene = Scene::default();
+        scene.faces = crate::scene::box_faces(
+            CFrame::from_position(Vector3::ZERO),
+            Vector3::new(40.0, 1.0, 40.0),
+            Color3::grey(0.85),
+        );
+        scene.faces.extend(crate::scene::box_faces(
+            CFrame::from_position(Vector3::new(6.0, 8.0, -6.0)),
+            Vector3::new(8.0, 1.0, 8.0),
+            Color3::grey(0.85),
+        ));
+        let mut options = options(64, 64);
+        options.camera = Camera::look_at(Vector3::new(0.0, 34.0, 30.0), Vector3::new(0.0, 0.0, -4.0));
+        options.fog = 0.0;
+        assert_eq!(RenderOptions::default().shadows, 0.0, "shadows are opt-in");
+        let plain = render(&scene, &options);
+        options.shadows = 1.0;
+        let shadowed = render(&scene, &options);
+
+        let mut darker = 0;
+        for y in 0..64 {
+            for x in 0..64 {
+                let (pr, pg, pb) = plain.pixel(x, y);
+                let (sr, sg, sb) = shadowed.pixel(x, y);
+                assert!(
+                    sr <= pr && sg <= pg && sb <= pb,
+                    "a shadow brightened ({}, {}) to ({}, {}, {})",
+                    x,
+                    y,
+                    sr,
+                    sg,
+                    sb
+                );
+                if (sr, sg, sb) != (pr, pg, pb) {
+                    darker += 1;
+                }
+            }
+        }
+        assert!(darker > 20, "the slab cast no shadow at all ({} pixels changed)", darker);
     }
 
     #[test]

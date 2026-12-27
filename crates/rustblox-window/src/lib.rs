@@ -149,6 +149,44 @@ pub fn frame(scene: &Scene, flight: &Flight, width: u32, height: u32) -> Vec<u32
     to_pixels(&render(scene, &options))
 }
 
+/// Renders a frame at half resolution and scales it up by copying pixels.
+///
+/// This is what the window draws *while the camera is moving*. Dragging a place around at four
+/// times the pixels per frame is what turns an interactive window into a slide show; a quarter of
+/// the pixels is blurry for a moment and then the full frame replaces it the instant the hand
+/// stops. The output is always `width`×`height`, so the window keeps one buffer size.
+pub fn fast_frame(scene: &Scene, flight: &Flight, width: u32, height: u32) -> Vec<u32> {
+    let width = width.max(1);
+    let height = height.max(1);
+    let small_width = (width / 2).max(8).min(width);
+    let small_height = (height / 2).max(8).min(height);
+    let mut options = options(flight, small_width, small_height);
+    // No point supersampling a frame that is about to be blown up.
+    options.supersample = 1;
+    scene.lighting.apply(&mut options);
+    let image = render(scene, &options);
+    upscale(&to_pixels(&image), small_width, small_height, width, height)
+}
+
+/// Blows a small `0x00RRGGBB` frame up to `width`×`height` by repeating pixels.
+pub fn upscale(pixels: &[u32], width: u32, height: u32, target_width: u32, target_height: u32) -> Vec<u32> {
+    let (width, height) = (width.max(1), height.max(1));
+    let (target_width, target_height) = (target_width.max(1), target_height.max(1));
+    let mut out = vec![0_u32; target_width as usize * target_height as usize];
+    for y in 0..target_height {
+        // Which source row this target row reads: a straight ratio, so the picture keeps its shape.
+        let source_y = (y as u64 * height as u64 / target_height as u64) as usize;
+        let source_y = source_y.min(height as usize - 1);
+        for x in 0..target_width {
+            let source_x = (x as u64 * width as u64 / target_width as u64) as usize;
+            let source_x = source_x.min(width as usize - 1);
+            let source = pixels.get(source_y * width as usize + source_x).copied().unwrap_or(0);
+            out[y as usize * target_width as usize + x as usize] = source;
+        }
+    }
+    out
+}
+
 /// Converts an RGBA image into the packed pixels most window APIs take.
 pub fn to_pixels(image: &Image) -> Vec<u32> {
     image
@@ -264,6 +302,38 @@ mod tests {
         let noon = total(&grey_box(12.0));
         let midnight = total(&grey_box(0.0));
         assert!(midnight < noon, "midnight {} was not darker than noon {}", midnight, noon);
+    }
+
+    #[test]
+    fn a_fast_frame_is_the_same_size_and_still_shows_the_scene() {
+        let scene = Scene::default();
+        let flight = Flight::default();
+        let wide = frame(&scene, &flight, 160, 100);
+        let quick = fast_frame(&scene, &flight, 160, 100);
+        assert_eq!(quick.len(), 160 * 100, "the window needs one buffer size");
+        assert_eq!(wide.len(), quick.len());
+        // Both are a sky gradient, so the middle of both is lit and neither is empty.
+        assert!(quick[50 * 160 + 80] != 0 && wide[50 * 160 + 80] != 0);
+    }
+
+    #[test]
+    fn upscaling_repeats_pixels_and_keeps_the_size() {
+        let small = vec![1_u32, 2, 3, 4];
+        let big = upscale(&small, 2, 2, 4, 4);
+        assert_eq!(big.len(), 16);
+        // Every source pixel becomes a 2x2 block, in order.
+        assert_eq!(&big[0..2], &[1, 1]);
+        assert_eq!(&big[2..4], &[2, 2]);
+        assert_eq!(&big[8..10], &[3, 3]);
+        assert_eq!(&big[14..16], &[4, 4]);
+        // A target that is not a multiple of the source still fills every pixel.
+        let odd = upscale(&small, 2, 2, 5, 3);
+        assert_eq!(odd.len(), 15);
+        assert_eq!(odd[0], 1);
+        assert_eq!(odd[4], 2);
+        assert_eq!(odd[14], 4);
+        // Degenerate sizes are not a panic.
+        assert_eq!(upscale(&[], 0, 0, 1, 1).len(), 1);
     }
 
     #[test]

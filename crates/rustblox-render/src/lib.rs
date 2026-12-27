@@ -48,6 +48,7 @@ pub mod lighting;
 pub mod obj;
 pub mod raster;
 pub mod scene;
+pub mod shadow;
 pub mod shapes;
 pub mod texture;
 
@@ -55,7 +56,8 @@ pub use ansi::{halfblock_size, to_halfblocks};
 pub use lighting::Lighting;
 pub use obj::export_obj;
 pub use raster::{render, Image, RenderOptions};
-pub use scene::{Face, Scene};
+pub use scene::{Face, Look, Scene};
+pub use shadow::ShadowMap;
 pub use texture::Texture;
 
 use rustblox_core::Result;

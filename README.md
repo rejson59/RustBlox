@@ -262,6 +262,16 @@ and a nearly black sky, `Brightness`/`OutdoorAmbient` set how dark the shadows g
 turns into real distance haze when a place actually asks for it (`crates/rustblox-render/src/
 lighting.rs`). The HUD's detail line shows the clock, so the picture and the number agree.
 
+Shadows are the other half of that: the window renders the scene from the sun into a small depth
+map once per frame (`crates/rustblox-render/src/shadow.rs`), and every pixel asks whether the sun
+reaches it — so a roof darkens the floor under it and a post casts a shadow in the direction the
+sun is standing. Shadows are off at the renderer's defaults, and off at night, when there is no sun
+to cast them.
+
+Because all of that costs pixels, the window draws **half-resolution frames while the camera is
+moving** and one full-quality frame the moment it stops, which is how the drag stays responsive
+without giving up the sharp still.
+
 Materials are honoured where they change the picture rather than the paint: a `Neon` part is
 emissive — it stays bright at midnight instead of going as dark as the wall next to it — and
 `Glass`/`ForceField` parts, or anything with a `Transparency` between 0 and 1, are blended with
