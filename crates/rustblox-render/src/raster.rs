@@ -33,6 +33,13 @@ pub struct RenderOptions {
     pub sky_bottom: Color3,
     /// How much light reaches surfaces facing away from the light, in `0.0..=1.0`.
     pub ambient: f32,
+    /// The direction the light travels, pointing from the sun towards the ground.
+    ///
+    /// The default is the fixed direction this renderer has always used; a place's `Lighting`
+    /// replaces it with wherever its sun actually is.
+    pub light_direction: Vector3,
+    /// The colour of the sunlight, multiplied into every shaded face.
+    pub light_color: Color3,
     /// How much the sky above and the ground below tint the light, in `0.0..=1.0`.
     ///
     /// Zero is the old flat lambert; the window turns it up so a place reads as a place and not
@@ -40,6 +47,8 @@ pub struct RenderOptions {
     pub hemisphere: f32,
     /// Distance fog, as a density per stud. Zero disables it; `0.01` starts fading at ~100 studs.
     pub fog: f32,
+    /// The colour the fog fades towards, or `None` for the bottom of the sky.
+    pub fog_color: Option<Color3>,
     /// How many samples per axis the frame is rendered at before being averaged down.
     ///
     /// One draws every pixel once; two renders at twice the resolution and averages 2x2 blocks,
@@ -63,8 +72,11 @@ impl Default for RenderOptions {
             sky_top: Color3::from_rgb(32, 52, 78),
             sky_bottom: Color3::from_rgb(176, 200, 214),
             ambient: 0.32,
+            light_direction: LIGHT_DIRECTION,
+            light_color: Color3::from_rgb(255, 255, 255),
             hemisphere: 0.0,
             fog: 0.0,
+            fog_color: None,
             supersample: 1,
             texture: None,
         }
@@ -184,10 +196,17 @@ fn render_once(scene: &Scene, options: &RenderOptions) -> Image {
     let fov_scale = camera.focal_length(height as f32);
     let half_width = width as f32 * 0.5;
     let half_height = height as f32 * 0.5;
-    let light = LIGHT_DIRECTION.unit();
+    // A zero direction would light nothing at all; fall back to the built-in light instead.
+    let light = if options.light_direction.dot(options.light_direction) > 0.0 {
+        options.light_direction.unit()
+    } else {
+        LIGHT_DIRECTION.unit()
+    };
+    let light_color = options.light_color.clamp();
     let ambient = options.ambient.clamp(0.0, 1.0);
     let hemisphere = options.hemisphere.clamp(0.0, 1.0);
     let fog = options.fog.max(0.0);
+    let haze_color = options.fog_color.unwrap_or(options.sky_bottom);
     let texture = options.texture.as_ref();
 
     for face in &scene.faces {
@@ -203,7 +222,7 @@ fn render_once(scene: &Scene, options: &RenderOptions) -> Image {
                 let upward = (normal.y.clamp(-1.0, 1.0) * 0.5 + 0.5).clamp(0.0, 1.0);
                 brightness *= 1.0 - hemisphere * 0.35 * (1.0 - upward);
             }
-            face.color.scale(brightness).clamp()
+            face.color.scale(brightness).multiply(light_color).clamp()
         } else {
             face.color
         };
@@ -240,7 +259,7 @@ fn render_once(scene: &Scene, options: &RenderOptions) -> Image {
                 face.uv,
                 texture,
                 fog,
-                options.sky_bottom,
+                haze_color,
             );
         }
     }

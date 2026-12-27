@@ -256,6 +256,12 @@ name and what is in it in the top-left, a live frame rate in the top-right, a cr
 controls along the bottom — drawn with a built-in five-by-seven bitmap font, so still no font files
 and no extra dependencies.
 
+The window also renders each place under **the place's own `Lighting`**: its `ClockTime` puts the
+sun where the place's author put it, so a place set at 21:00 is a night scene with a warm horizon
+and a nearly black sky, `Brightness`/`OutdoorAmbient` set how dark the shadows go, and `FogEnd`
+turns into real distance haze when a place actually asks for it (`crates/rustblox-render/src/
+lighting.rs`). The HUD's detail line shows the clock, so the picture and the number agree.
+
 The window is **opt-in and dependency-carrying on purpose**: `--features window` pulls in one small
 windowing crate, while `cargo build --workspace` still builds a client that needs nothing but std.
 It is also not a clone of the Roblox client's window — same place files and the same shapes drawn

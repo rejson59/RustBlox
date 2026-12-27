@@ -86,7 +86,14 @@ fn run() -> Result<()> {
         .trim_end_matches(".rbxlx")
         .trim_end_matches(".rbxl")
         .to_string();
-    let detail = format!("{} parts · {} triangles", scene.part_count, scene.triangle_count());
+    // The detail line: how big the place is and what time of day it is set to, like a game's own
+    // corner of the screen.
+    let detail = format!(
+        "{} parts · {} triangles · {}",
+        scene.part_count,
+        scene.triangle_count(),
+        scene.lighting.clock_label()
+    );
     let hint = "WASD move · drag look · wheel zoom · T texture · L shading · R reframe · esc quit";
 
     let mut rendered = frame(&scene, &flight, options.width as u32, options.height as u32);

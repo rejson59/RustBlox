@@ -180,6 +180,13 @@ nieba. Na wierzchu jest mały panel: nazwa miejsca i liczba części w lewym gó
 klatek na sekundę w prawym, celownik na środku i skróty klawiszy na dole. Napisy rysuje wbudowana
 czcionka 5×7 — żadnych plików z fontami, żadnych nowych bibliotek.
 
+Ważna rzecz: okno nie ma własnego „ładnego” oświetlenia na sztywno. Każde miejsce ma w pliku
+ustawienia światła (`Lighting`), a my je czytamy — **godzina** decyduje, gdzie jest słońce i jakiego
+jest koloru (południe: prawie białe, zachód: pomarańczowe, noc: zimna poświata), niebo zmienia się
+razem z nią, `Brightness`/`OutdoorAmbient` mówią, jak ciemne są cienie, a `FogEnd` — jak daleko
+widać. Miejsce ustawione na 21:00 wygląda więc jak noc, a nie jak to samo miejsce w południe.
+Godzinę widać też w panelu, obok liczby części.
+
 Czego to okno nie zrobi: nie będzie **identyczne** z oknem oficjalnego klienta Robloxa — tamten
 rysuje siatki, teren i postacie swoim własnym, zamkniętym programem. My rysujemy te same pliki
 miejsc i te same kształty, własnym rendererem. To jedyna uczciwa odpowiedź: podobne, ale nie

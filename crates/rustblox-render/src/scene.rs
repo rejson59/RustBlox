@@ -4,8 +4,10 @@
 //! `CFrame`; the shapes themselves live in [`crate::shapes`]. Real Roblox meshes (`MeshPart`,
 //! `UnionOperation`, `SpecialMesh`) are still approximated by a box — their geometry lives in a
 //! separate mesh asset and not in the place file, so a box keeps the scene readable instead of
-//! empty. Everything else Studio would draw, it draws.
+//! empty. Everything else Studio would draw, it draws. The place's `Lighting` travels with the
+//! scene as well, in [`Scene::lighting`], so a render can use the place's own sun.
 
+use crate::lighting::Lighting;
 use crate::shapes;
 use rustblox_core::{Aabb, Color3, Instance, Vector3};
 
@@ -38,6 +40,8 @@ pub struct Scene {
     pub shape_counts: Vec<(&'static str, usize)>,
     /// How many studs one texture tile spans (Roblox's `StudsPerTileU`/`StudsPerTileV`).
     pub studs_per_tile: f32,
+    /// The place's own `Lighting`: where its sun is and what its sky looks like.
+    pub lighting: Lighting,
 }
 
 /// Fallback colour for parts without a `Color`/`BrickColor` (Studio's medium stone grey).
@@ -53,6 +57,7 @@ impl Default for Scene {
             skipped_count: 0,
             shape_counts: Vec::new(),
             studs_per_tile: DEFAULT_STUDS_PER_TILE,
+            lighting: Lighting::default(),
         }
     }
 }
@@ -70,6 +75,7 @@ impl Scene {
     pub fn from_instance_with(root: &Instance, studs_per_tile: f32) -> Scene {
         let mut scene = Scene {
             bounds: Aabb::empty(),
+            lighting: Lighting::from_instance(root),
             studs_per_tile: if studs_per_tile > 0.0 {
                 studs_per_tile
             } else {
@@ -233,6 +239,22 @@ mod tests {
             rustblox_core::PartType::from_name("Wedge"),
             Some(rustblox_core::PartType::Wedge)
         );
+    }
+
+    #[test]
+    fn the_scene_carries_the_places_lighting() {
+        let lighting = Instance::with_class("Lighting")
+            .with_property("ClockTime", 2.0_f32)
+            .with_property("FogEnd", 500.0_f32);
+        let tree = Instance::with_class("DataModel")
+            .with_child(Instance::with_class("Workspace"))
+            .with_child(lighting);
+        let scene = Scene::from_instance(&tree);
+        assert!((scene.lighting.clock_time - 2.0).abs() < 1e-4);
+        assert_eq!(scene.lighting.fog_density(), Some(3.0 / 500.0));
+        assert!(scene.lighting.is_night(), "02:00 has no sun");
+        // A place without a Lighting instance is Studio's default, not darkness.
+        assert_eq!(Scene::default().lighting, Lighting::default());
     }
 
     #[test]

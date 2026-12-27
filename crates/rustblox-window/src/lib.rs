@@ -142,7 +142,11 @@ pub fn options(flight: &Flight, width: u32, height: u32) -> RenderOptions {
 
 /// Renders one frame as `0x00RRGGBB` pixels, which is what every windowing API wants.
 pub fn frame(scene: &Scene, flight: &Flight, width: u32, height: u32) -> Vec<u32> {
-    to_pixels(&render(scene, &options(flight, width, height)))
+    let mut options = options(flight, width, height);
+    // The place's own `Lighting` decides the sun, the sky and the fog it asked for; the rest of the
+    // look — hemisphere light, the window's default haze, supersampling — stays the window's.
+    scene.lighting.apply(&mut options);
+    to_pixels(&render(scene, &options))
 }
 
 /// Converts an RGBA image into the packed pixels most window APIs take.
@@ -233,6 +237,33 @@ mod tests {
         // Supersampling happens inside the renderer, so the frame that comes out is the window's.
         let pixels = frame(&Scene::default(), &Flight::default(), 64, 48);
         assert_eq!(pixels.len(), 64 * 48);
+    }
+
+    #[test]
+    fn a_place_at_midnight_renders_darker_than_the_same_place_at_noon() {
+        let grey_box = |clock: f32| {
+            let mut scene = Scene::default();
+            scene.faces = rustblox_render::scene::box_faces(
+                CFrame::from_position(Vector3::ZERO),
+                Vector3::splat(4.0),
+                rustblox_core::Color3::from_rgb(200, 200, 200),
+            );
+            scene.lighting.clock_time = clock;
+            frame(&scene, &Flight::default(), 48, 48)
+        };
+        let total = |pixels: &[u32]| -> u64 {
+            pixels
+                .iter()
+                .map(|pixel| {
+                    u64::from((pixel >> 16) & 0xFF)
+                        + u64::from((pixel >> 8) & 0xFF)
+                        + u64::from(pixel & 0xFF)
+                })
+                .sum()
+        };
+        let noon = total(&grey_box(12.0));
+        let midnight = total(&grey_box(0.0));
+        assert!(midnight < noon, "midnight {} was not darker than noon {}", midnight, noon);
     }
 
     #[test]
