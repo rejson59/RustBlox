@@ -262,6 +262,11 @@ and a nearly black sky, `Brightness`/`OutdoorAmbient` set how dark the shadows g
 turns into real distance haze when a place actually asks for it (`crates/rustblox-render/src/
 lighting.rs`). The HUD's detail line shows the clock, so the picture and the number agree.
 
+Materials are honoured where they change the picture rather than the paint: a `Neon` part is
+emissive — it stays bright at midnight instead of going as dark as the wall next to it — and
+`Glass`/`ForceField` parts, or anything with a `Transparency` between 0 and 1, are blended with
+whatever is behind them instead of being drawn as a solid wall.
+
 The window is **opt-in and dependency-carrying on purpose**: `--features window` pulls in one small
 windowing crate, while `cargo build --workspace` still builds a client that needs nothing but std.
 It is also not a clone of the Roblox client's window — same place files and the same shapes drawn

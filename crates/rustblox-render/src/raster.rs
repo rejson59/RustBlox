@@ -210,7 +210,11 @@ fn render_once(scene: &Scene, options: &RenderOptions) -> Image {
     let texture = options.texture.as_ref();
 
     for face in &scene.faces {
-        let color = if options.shading {
+        // `Neon` is emissive: it is as bright at midnight as at noon, which is exactly what makes
+        // it read as a light source rather than as a painted box.
+        let color = if face.glow {
+            face.color.scale(1.15).clamp()
+        } else if options.shading {
             let edge1 = face.vertices[1] - face.vertices[0];
             let edge2 = face.vertices[2] - face.vertices[0];
             let normal = edge1.cross(edge2).unit();
@@ -260,6 +264,7 @@ fn render_once(scene: &Scene, options: &RenderOptions) -> Image {
                 texture,
                 fog,
                 haze_color,
+                face.opacity.clamp(0.0, 1.0),
             );
         }
     }
@@ -309,6 +314,7 @@ fn rasterize_triangle(
     texture: Option<&Texture>,
     fog: f32,
     fog_color: Color3,
+    opacity: f32,
 ) {
     let (x0, y0, d0) = points[0];
     let (x1, y1, d1) = points[1];
@@ -348,35 +354,42 @@ fn rasterize_triangle(
             if depth <= 0.0 || depth >= depth_buffer[index] {
                 continue;
             }
-            depth_buffer[index] = depth;
             let offset = index * 4;
-            // Distance fog: the further away, the more the pixel takes the sky's colour.
-            let haze = if fog > 0.0 {
-                (1.0 - (-fog * depth).exp()).clamp(0.0, 1.0)
-            } else {
-                0.0
-            };
-            match texture {
+            // What this triangle would put here, before it is known whether it hides what is
+            // already there.
+            let (mut out_r, mut out_g, mut out_b) = match texture {
                 Some(texture) => {
                     // Faces carry uv in tiles; one tile is one whole copy of the image.
                     let u = (w0 * uv[0][0] + w1 * uv[1][0] + w2 * uv[2][0]) * texture.width as f32;
                     let v = (w0 * uv[0][1] + w1 * uv[1][1] + w2 * uv[2][1]) * texture.height as f32;
                     let (tr, tg, tb) = texture.sample(u, v).clamp().to_rgb_u8();
-                    image.pixels[offset] = mul_channel(r, tr);
-                    image.pixels[offset + 1] = mul_channel(g, tg);
-                    image.pixels[offset + 2] = mul_channel(b, tb);
+                    (mul_channel(r, tr), mul_channel(g, tg), mul_channel(b, tb))
                 }
-                None => {
-                    image.pixels[offset] = r;
-                    image.pixels[offset + 1] = g;
-                    image.pixels[offset + 2] = b;
+                None => (r, g, b),
+            };
+            // Distance fog: the further away, the more the pixel takes the sky's colour.
+            if fog > 0.0 {
+                let haze = (1.0 - (-fog * depth).exp()).clamp(0.0, 1.0);
+                if haze > 0.0 {
+                    let (fr, fg, fb) = fog_color.clamp().to_rgb_u8();
+                    out_r = mix_channel(out_r, fr, haze);
+                    out_g = mix_channel(out_g, fg, haze);
+                    out_b = mix_channel(out_b, fb, haze);
                 }
             }
-            if haze > 0.0 {
-                let (fr, fg, fb) = fog_color.clamp().to_rgb_u8();
-                image.pixels[offset] = mix_channel(image.pixels[offset], fr, haze);
-                image.pixels[offset + 1] = mix_channel(image.pixels[offset + 1], fg, haze);
-                image.pixels[offset + 2] = mix_channel(image.pixels[offset + 2], fb, haze);
+            if opacity >= 0.999 {
+                // Opaque: the pixel is replaced and the depth is written, so nothing further away
+                // can draw over it.
+                depth_buffer[index] = depth;
+                image.pixels[offset] = out_r;
+                image.pixels[offset + 1] = out_g;
+                image.pixels[offset + 2] = out_b;
+            } else {
+                // See-through: blend with whatever is behind, and leave the depth alone, so the
+                // triangles behind this one still get their turn.
+                image.pixels[offset] = mix_channel(image.pixels[offset], out_r, opacity);
+                image.pixels[offset + 1] = mix_channel(image.pixels[offset + 1], out_g, opacity);
+                image.pixels[offset + 2] = mix_channel(image.pixels[offset + 2], out_b, opacity);
             }
             image.pixels[offset + 3] = 255;
         }
@@ -583,6 +596,60 @@ mod tests {
             "hemisphere light made the box brighter ({} vs {})",
             sky_lit,
             flat
+        );
+    }
+
+    #[test]
+    fn a_see_through_part_blends_with_what_is_behind_it() {
+        // A red wall with a blue pane in front of it, on the camera's side of the scene.
+        let scene_with = |pane_opacity: f32| -> Scene {
+            let mut scene = Scene::default();
+            let mut faces = crate::scene::box_faces(
+                CFrame::from_position(Vector3::new(0.0, 0.0, -2.0)),
+                Vector3::splat(6.0),
+                Color3::from_rgb(220, 30, 30),
+            );
+            let mut pane = crate::scene::box_faces(
+                CFrame::from_position(Vector3::new(0.0, 0.0, 2.5)),
+                Vector3::splat(6.0),
+                Color3::from_rgb(30, 30, 220),
+            );
+            for face in &mut pane {
+                face.opacity = pane_opacity;
+            }
+            faces.extend(pane);
+            scene.faces = faces;
+            scene
+        };
+        let mut options = options(64, 64);
+        options.fog = 0.0;
+        let solid = render(&scene_with(1.0), &options);
+        let glassy = render(&scene_with(0.5), &options);
+        let front = solid.pixel(32, 32);
+        let mix = glassy.pixel(32, 32);
+        assert!(front.2 > front.0, "the blue pane should cover the red wall: {:?}", front);
+        assert!(mix.0 > front.0, "half a pane lets the red wall through: {:?}", mix);
+        assert!(mix.2 < front.2, "and takes some of the blue away: {:?}", mix);
+        // The depth of a see-through face is not written, so the wall behind still drew.
+        assert!(mix.0 > mix.1 && mix.0 > 20, "the red wall has to be visible: {:?}", mix);
+    }
+
+    #[test]
+    fn a_glowing_part_stays_bright_when_the_place_is_dark() {
+        let mut scene = red_box();
+        let mut options = options(64, 64);
+        options.ambient = 0.05;
+        options.light_color = Color3::from_rgb(30, 30, 40);
+        let dim = centre_brightness(&render(&scene, &options));
+        for face in &mut scene.faces {
+            face.glow = true;
+        }
+        let glowing = centre_brightness(&render(&scene, &options));
+        assert!(
+            glowing > dim + 20.0,
+            "a neon part should not go dark with the place ({} vs {})",
+            glowing,
+            dim
         );
     }
 

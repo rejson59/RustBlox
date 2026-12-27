@@ -21,6 +21,13 @@ pub struct Face {
     /// Texture coordinates of the three corners, in tiles. Only sampled when the renderer is
     /// given a [`Texture`](crate::Texture).
     pub uv: [[f32; 2]; 3],
+    /// How opaque the face is: `1.0` hides whatever is behind it, `0.5` lets half of it through.
+    ///
+    /// This is `Part.Transparency` turned around, plus the materials that are see-through whatever
+    /// their transparency says (`Glass`, `ForceField`).
+    pub opacity: f32,
+    /// Whether the face emits its own light: `Neon` parts ignore the sun and the shade.
+    pub glow: bool,
 }
 
 /// A flattened, renderable view of a place.
@@ -43,6 +50,37 @@ pub struct Scene {
     /// The place's own `Lighting`: where its sun is and what its sky looks like.
     pub lighting: Lighting,
 }
+
+/// How a part's material and transparency change the way it is drawn.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Look {
+    /// `1.0` for a solid part, lower for anything that lets the scene show through.
+    pub opacity: f32,
+    /// Whether the part emits its own light (`Neon`).
+    pub glow: bool,
+}
+
+impl Look {
+    /// A solid, sunlit part.
+    pub const OPAQUE: Look = Look { opacity: 1.0, glow: false };
+
+    /// Reads a material name and a `Transparency` into the two things the renderer understands.
+    ///
+    /// Most materials only change the colour and the texture a place uses, which the place file
+    /// already stores; what is left is the difference between a wall and a window. `Glass` and
+    /// `ForceField` are see-through whatever their `Transparency` says, and `Neon` is emissive.
+    pub fn of(material: &str, transparency: f32) -> Look {
+        let material = material.trim();
+        let mut opacity = (1.0 - transparency.clamp(0.0, 1.0)).clamp(0.0, 1.0);
+        if material.eq_ignore_ascii_case("Glass") || material.eq_ignore_ascii_case("ForceField") {
+            opacity = opacity.min(GLASS_OPACITY);
+        }
+        Look { opacity, glow: material.eq_ignore_ascii_case("Neon") }
+    }
+}
+
+/// How much of the scene shows through a `Glass` part, which is drawn as a pane rather than a wall.
+pub const GLASS_OPACITY: f32 = 0.35;
 
 /// Fallback colour for parts without a `Color`/`BrickColor` (Studio's medium stone grey).
 pub const DEFAULT_PART_COLOR: (u8, u8, u8) = (163, 162, 165);
@@ -125,13 +163,18 @@ impl Scene {
             }
         };
 
+        // Materials and transparency: what the renderer needs to know about a wall and a window.
+        let look = Look::of(instance.material().unwrap_or("Plastic"), instance.transparency());
+
         self.part_count += 1;
         let shape = instance.part_type();
         match self.shape_counts.iter_mut().find(|entry| entry.0 == shape.name()) {
             Some(entry) => entry.1 += 1,
             None => self.shape_counts.push((shape.name(), 1)),
         }
-        for face in shapes::part_faces(shape, cframe, size, color, self.studs_per_tile) {
+        for mut face in shapes::part_faces(shape, cframe, size, color, self.studs_per_tile) {
+            face.opacity = look.opacity;
+            face.glow = look.glow;
             for vertex in &face.vertices {
                 self.bounds.expand_point(*vertex);
             }
@@ -238,6 +281,44 @@ mod tests {
         assert_eq!(
             rustblox_core::PartType::from_name("Wedge"),
             Some(rustblox_core::PartType::Wedge)
+        );
+    }
+
+    #[test]
+    fn glass_lets_the_scene_through_and_neon_is_its_own_light() {
+        let glass = Instance::new("Part", "Window")
+            .with_property("CFrame", CFrame::identity())
+            .with_property("size", Vector3::splat(4.0))
+            .with_property("Material", rustblox_core::Value::Enum("Glass".into()));
+        let neon = Instance::new("Part", "Sign")
+            .with_property("CFrame", CFrame::identity())
+            .with_property("size", Vector3::splat(4.0))
+            .with_property("Material", rustblox_core::Value::Enum("Neon".into()));
+        let ghost = part("Ghost", Vector3::ZERO, Vector3::splat(4.0), Color3::grey(1.0))
+            .with_property("Transparency", 0.5_f32);
+        let wall = part("Wall", Vector3::ZERO, Vector3::splat(4.0), Color3::grey(1.0));
+        let tree = Instance::with_class("Workspace")
+            .with_child(glass)
+            .with_child(neon)
+            .with_child(ghost)
+            .with_child(wall);
+        let scene = Scene::from_instance(&tree);
+
+        // Four blocks, twelve faces each, in tree order.
+        assert_eq!(scene.triangle_count(), 4 * 12);
+        let block = |index: usize| -> &[Face] { &scene.faces[index * 12..(index + 1) * 12] };
+        assert!(
+            block(0).iter().all(|face| face.opacity == GLASS_OPACITY),
+            "a glass part is see-through"
+        );
+        assert!(block(1).iter().all(|face| face.glow), "a neon part is its own light");
+        assert!(
+            block(2).iter().all(|face| (face.opacity - 0.5).abs() < 1e-6 && !face.glow),
+            "half transparency is half opacity"
+        );
+        assert!(
+            block(3).iter().all(|face| face.opacity == 1.0 && !face.glow),
+            "a plastic wall is solid and sunlit"
         );
     }
 

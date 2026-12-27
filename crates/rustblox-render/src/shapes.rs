@@ -346,6 +346,10 @@ fn push_triangle(
             planar_uv(normal, local[1], studs_per_tile),
             planar_uv(normal, local[2], studs_per_tile),
         ],
+        // Shapes know nothing about materials: an opaque, sunlit face is what they draw, and
+        // [`Scene`](crate::Scene) copies the part's own opacity and glow onto the result.
+        opacity: 1.0,
+        glow: false,
     });
 }
 

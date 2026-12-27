@@ -187,6 +187,10 @@ razem z nią, `Brightness`/`OutdoorAmbient` mówią, jak ciemne są cienie, a `F
 widać. Miejsce ustawione na 21:00 wygląda więc jak noc, a nie jak to samo miejsce w południe.
 Godzinę widać też w panelu, obok liczby części.
 
+Materiały też nie są ignorowane tam, gdzie zmieniają wygląd: **Neon** świeci sam z siebie (o północy
+jest jasny, a nie szary jak ściana obok), a **Glass** i wszystko z przezroczystością pomiędzy 0 a 1
+jest mieszane z tym, co jest za nim — szyba wygląda jak szyba, nie jak pomalowana ściana.
+
 Czego to okno nie zrobi: nie będzie **identyczne** z oknem oficjalnego klienta Robloxa — tamten
 rysuje siatki, teren i postacie swoim własnym, zamkniętym programem. My rysujemy te same pliki
 miejsc i te same kształty, własnym rendererem. To jedyna uczciwa odpowiedź: podobne, ale nie
